@@ -17,6 +17,7 @@ pub struct Engine<P> {
     pending: Option<Command>,
     profile_fault: FaultKind,
     stall_armed: bool,
+    warn_armed: bool,
     last_anomaly: Anomaly,
 }
 
@@ -31,6 +32,7 @@ impl<P: DeviceProfile> Engine<P> {
             pending: None,
             profile_fault: FaultKind::None,
             stall_armed: false,
+            warn_armed: false,
             last_anomaly: Anomaly::None,
         }
     }
@@ -45,6 +47,10 @@ impl<P: DeviceProfile> Engine<P> {
 
     pub fn misses(&self) -> u64 {
         self.metrics.misses()
+    }
+
+    pub fn good_streak(&self) -> u32 {
+        self.machine.good_streak()
     }
 
     pub fn post(&mut self, command: Command) {
@@ -77,6 +83,7 @@ impl<P: DeviceProfile> Engine<P> {
                 self.profile.set_setpoint(value);
             }
             Command::Fault(fault) => self.arm_fault(fault),
+            Command::LatencyWarn => self.warn_armed = true,
             Command::Reset => self.reset(),
         }
     }
@@ -84,6 +91,14 @@ impl<P: DeviceProfile> Engine<P> {
     pub fn take_stall(&mut self) -> bool {
         let armed = self.stall_armed;
         self.stall_armed = false;
+        armed
+    }
+
+    /// One-shot late cycle. The runtime spends it inside the measured window,
+    /// the same way as [`Self::take_stall`].
+    pub fn take_warn(&mut self) -> bool {
+        let armed = self.warn_armed;
+        self.warn_armed = false;
         armed
     }
 
@@ -113,6 +128,7 @@ impl<P: DeviceProfile> Engine<P> {
         self.machine.apply(Stimulus::OperatorReset);
         self.profile.exit_failsafe();
         self.stall_armed = false;
+        self.warn_armed = false;
         self.profile_fault = FaultKind::None;
     }
 
@@ -176,7 +192,7 @@ fn stimulus_from(class: TimingClass, anomaly: Anomaly) -> Stimulus {
 mod tests {
     use super::*;
     use crate::model::Command;
-    use crate::profile::{InfusionProfile, VitalsProfile};
+    use crate::profile::{InfusionProfile, PacemakerProfile, VitalsProfile};
 
     fn vitals() -> Engine<VitalsProfile> {
         Engine::new(VitalsProfile::new(), 1_000_000_000)
@@ -271,5 +287,30 @@ mod tests {
         let snap = engine.step(engine.budget().warn_cycles + 1);
         assert_eq!(snap.status.state, RunState::Failsafe as u32);
         assert_eq!(snap.status.misses, 0);
+    }
+
+    #[test]
+    fn pacemaker_pause_latches_failsafe_and_ignores_a_later_setpoint() {
+        let mut engine = Engine::new(PacemakerProfile::new(), 1_000_000_000);
+        engine.post(Command::Fault(FaultKind::Arrhythmia));
+        let mut snap = engine.step(500);
+        for _ in 0..120 {
+            if snap.status.state == RunState::Failsafe as u32 {
+                break;
+            }
+            snap = engine.step(500);
+        }
+        assert_eq!(snap.status.state, RunState::Failsafe as u32);
+        assert!(snap.line_str().contains("paced=60"));
+        assert!(snap.line_str().contains("mode=VVI"));
+        engine.post(Command::Setpoint(9_000));
+        let snap = engine.step(500);
+        assert_eq!(snap.status.state, RunState::Failsafe as u32);
+        assert!(snap.line_str().contains("paced=60"));
+        engine.post(Command::Reset);
+        let snap = engine.step(500);
+        assert_eq!(snap.status.state, RunState::Normal as u32);
+        assert!(snap.line_str().contains("paced=70"));
+        assert!(snap.line_str().contains("mode=AAI"));
     }
 }

@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Karate</title>
+  <style>
+    :root {
+      --bg: #12140f;
+      --ink: #ebe6d6;
+      --muted: #8d8874;
+      --line: #2c3024;
+      --card: #1b1e16;
+      --state: #9cba73;
+      --normal: #9cba73;
+      --warning: #e0a24a;
+      --fail: #d4533a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.4 "Segoe UI", "Helvetica Neue", sans-serif;
+    }
+    body[data-state="warning"] { --state: var(--warning); }
+    body[data-state="failsafe"] { --state: var(--fail); }
+    header, main, footer { width: min(1080px, calc(100% - 32px)); margin-inline: auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 22px 0 12px;
+    }
+    .mark {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      letter-spacing: 0.16em;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .seal { width: 28px; height: 28px; display: block; }
+    #profile { text-transform: uppercase; letter-spacing: 0.08em; font-size: 13px; }
+    .band {
+      width: min(1080px, calc(100% - 32px));
+      margin: 8px auto 28px;
+      padding: 22px 24px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-left: 8px solid var(--state);
+    }
+    .kicker { margin: 0; color: var(--muted); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; }
+    h1 { margin: 4px 0 0; font-size: clamp(40px, 6vw, 64px); font-weight: 560; letter-spacing: -0.03em; color: var(--state); }
+    #recovery, #invalid { margin: 10px 0 0; color: var(--ink); }
+    main {
+      display: grid;
+      grid-template-columns: 1.4fr 0.8fr;
+      gap: 24px;
+      align-items: start;
+    }
+    #readings {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .reading {
+      background: var(--card);
+      border: 1px solid var(--line);
+      padding: 16px 18px 14px;
+      min-height: 112px;
+    }
+    .reading span { display: block; color: var(--muted); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+    .reading strong {
+      display: block;
+      margin-top: 8px;
+      font-size: 36px;
+      font-weight: 560;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.03em;
+    }
+    .reading em { font-style: normal; color: var(--muted); font-size: 14px; margin-left: 6px; }
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      padding: 16px;
+    }
+    form { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+    label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+    input, button {
+      font: inherit;
+      color: var(--ink);
+      background: #10120c;
+      border: 1px solid var(--line);
+      border-radius: 0;
+      min-height: 44px;
+    }
+    input { padding: 0 12px; width: 100%; }
+    button { padding: 0 14px; cursor: pointer; text-align: left; }
+    button:hover:not(:disabled) { border-color: var(--ink); }
+    button:disabled { color: var(--muted); cursor: not-allowed; }
+    button small { display: block; color: var(--muted); font-size: 12px; letter-spacing: 0; text-transform: none; }
+    button small[hidden] { display: none; }
+    .stack { display: flex; flex-direction: column; gap: 8px; }
+    #reset.primary { background: var(--fail); color: #1a0d0a; border-color: var(--fail); font-weight: 650; }
+    #note { min-height: 1.2em; margin: 0; color: var(--fail); font-size: 14px; }
+    footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 22px 0 32px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    @media (max-width: 800px) {
+      main, #readings { grid-template-columns: 1fr; }
+      footer { flex-direction: column; }
+    }
+  </style>
+</head>
+<body data-state="normal">
+  <header>
+    <div class="mark">
+      <svg class="seal" viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="32" cy="32" r="22" fill="none" stroke="#9cba73" stroke-width="1.6"/>
+        <path d="M10 32h6M48 32h6M32 10v6M32 48v6" fill="none" stroke="#ebe6d6" stroke-width="1.6" stroke-linecap="square"/>
+        <path d="M16 32h6l3-5 4 11 5-20 5 26 4-12h5" fill="none" stroke="#ebe6d6" stroke-width="1.7" stroke-linejoin="miter" stroke-linecap="square"/>
+      </svg>
+      <span>Karate</span>
+    </div>
+    <div id="profile">—</div>
+  </header>
+  <section class="band">
+    <p class="kicker">Operating state</p>
+    <h1 id="state">—</h1>
+    <p id="recovery" hidden></p>
+    <p id="invalid" hidden>Sample invalid</p>
+    <p id="insight" hidden></p>
+  </section>
+  <main>
+    <section id="readings" aria-live="polite"></section>
+    <section class="controls">
+      <form id="setpoint-form">
+        <label for="setpoint"><span id="setpoint-label">Setpoint</span>
+          <input id="setpoint" name="setpoint" inputmode="decimal" autocomplete="off">
+        </label>
+        <button type="submit">Apply</button>
+      </form>
+      <div class="stack">
+        <button type="button" data-cmd="fault warn">Late cycle</button>
+        <button type="button" data-cmd="fault stall">Miss deadline</button>
+        <button type="button" data-cmd="fault sensor">Sensor fault</button>
+        <button type="button" id="occlusion" data-cmd="fault occlusion">
+          Occlusion
+          <small hidden>Infusion profile only</small>
+        </button>
+        <button type="button" id="arrhythmia" data-cmd="fault arrhythmia">
+          Arrhythmia
+          <small hidden>Pacemaker profile only</small>
+        </button>
+        <button type="button" id="overpressure" data-cmd="fault overpressure">
+          Overpressure
+          <small hidden>Ventilator profile only</small>
+        </button>
+        <button type="button" id="force" data-cmd="fault force">
+          Force limit
+          <small hidden>Surgical profile only</small>
+        </button>
+        <button type="button" id="motion" data-cmd="fault motion">
+          Motion stall
+          <small hidden>Surgical profile only</small>
+        </button>
+        <button type="button" id="reset" data-cmd="reset">Reset</button>
+      </div>
+      <p id="note" role="status"></p>
+    </section>
+  </main>
+  <footer>
+    <span id="misses">misses —</span>
+    <span id="latency">latency µs —</span>
+  </footer>
+  <script>
+    const readings = document.querySelector("#readings");
+    const setpoint = document.querySelector("#setpoint");
+    let busy = false;
+
+    function card(label, value, unit) {
+      const unitHtml = unit ? "<em>" + unit + "</em>" : "";
+      return "<article class=\"reading\"><span>" + label + "</span><strong>" + value + unitHtml + "</strong></article>";
+    }
+
+    function render(snap) {
+      document.body.dataset.state = snap.state.toLowerCase();
+      document.querySelector("#state").textContent = snap.state;
+      document.querySelector("#profile").textContent = snap.profile;
+      const recovery = document.querySelector("#recovery");
+      if (snap.state === "Warning") {
+        recovery.hidden = false;
+        recovery.textContent = snap.good_streak + "/" + snap.clear_at + " on-time cycles";
+      } else {
+        recovery.hidden = true;
+      }
+      document.querySelector("#invalid").hidden = snap.valid;
+      document.querySelector("#reset").classList.toggle("primary", snap.state === "Failsafe");
+      const insight = document.querySelector("#insight");
+      insight.hidden = !snap.insight;
+      insight.textContent = snap.insight || "";
+      gate("#occlusion", snap.profile === "infusion");
+      gate("#arrhythmia", snap.profile === "pacemaker");
+      gate("#overpressure", snap.profile === "ventilator");
+      gate("#force", snap.profile === "surgical");
+      gate("#motion", snap.profile === "surgical");
+      const label = setpointLabel(snap.profile);
+      document.querySelector("#setpoint-label").textContent = label.name;
+      if (document.activeElement !== setpoint) {
+        setpoint.placeholder = label.placeholder;
+      }
+      document.querySelector("#misses").textContent = "misses " + snap.misses;
+      document.querySelector("#latency").textContent =
+        "latency µs " + snap.lat_min_us + " / " + snap.lat_avg_us + " / " + snap.lat_max_us;
+      readings.innerHTML = cardsFor(snap).map(function (row) {
+        return card(row[0], row[1], row[2]);
+      }).join("");
+    }
+
+    function gate(selector, on) {
+      const button = document.querySelector(selector);
+      button.disabled = !on;
+      button.querySelector("small").hidden = on;
+    }
+
+    function setpointLabel(profile) {
+      if (profile === "infusion") return { name: "Infusion rate", placeholder: "25 or 25.5" };
+      if (profile === "ventilator") return { name: "Airway pressure", placeholder: "15 or 15.0" };
+      if (profile === "surgical") return { name: "Position", placeholder: "10 or 10.0" };
+      if (profile === "pacemaker") return { name: "Pacing rate", placeholder: "70" };
+      return { name: "Heart rate", placeholder: "72" };
+    }
+
+    function cardsFor(snap) {
+      if (snap.profile === "infusion") {
+        return [
+          ["Setpoint", snap.setpoint, "ml/h"],
+          ["Command", snap.command, "ml/h"],
+          ["Pressure", snap.pressure, "mmHg"],
+          ["Volume", snap.volume, "ml"],
+          ["Occlusion", snap.occlusion ? "Yes" : "No", ""]
+        ];
+      }
+      if (snap.profile === "pacemaker") {
+        return [
+          ["Heart rate", snap.hr_bpm, "bpm"],
+          ["Paced", snap.paced_bpm, "bpm"],
+          ["Mode", snap.mode || "—", ""],
+          ["Rhythm", snap.rhythm || "—", ""]
+        ];
+      }
+      if (snap.profile === "ventilator") {
+        return [
+          ["Pressure", snap.paw, "cmH2O"],
+          ["Tidal volume", snap.tidal, "ml"],
+          ["Blower", snap.blower_pct, "%"],
+          ["Expiratory", snap.expiratory_open ? "Open" : "Closed", ""]
+        ];
+      }
+      if (snap.profile === "surgical") {
+        return [
+          ["Position", snap.position, "mm"],
+          ["Force", snap.force, "N"],
+          ["Stop", snap.stop ? "Yes" : "No", ""],
+          ["Motion", snap.motion || "—", ""]
+        ];
+      }
+      const rows = [
+        ["Heart rate", snap.hr_bpm, "bpm"],
+        ["SpO2", snap.spo2_pct, "%"],
+        ["Pressure", snap.nibp_sys + "/" + snap.nibp_dia, "mmHg"],
+        ["Temperature", snap.temp_c, "°C"]
+      ];
+      if (snap.profile === "portable") {
+        rows.push(["Battery", snap.battery_pct, "%"]);
+        rows.push(["Power", snap.power || "—", ""]);
+      }
+      return rows;
+    }
+
+    async function tick() {
+      const res = await fetch("/api/snap", { cache: "no-store" });
+      if (!res.ok) return;
+      render(await res.json());
+    }
+
+    async function post(command) {
+      if (busy) return;
+      busy = true;
+      const note = document.querySelector("#note");
+      note.textContent = "";
+      try {
+        const res = await fetch("/api/command", {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: command
+        });
+        if (!res.ok) note.textContent = (await res.text()).trim();
+        await tick();
+      } finally {
+        busy = false;
+      }
+    }
+
+    document.querySelector("#setpoint-form").addEventListener("submit", function (event) {
+      event.preventDefault();
+      const value = setpoint.value.trim();
+      if (value) post("setpoint " + value);
+    });
+    document.querySelectorAll("[data-cmd]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        if (!button.disabled) post(button.dataset.cmd);
+      });
+    });
+    tick();
+    setInterval(tick, 250);
+  </script>
+</body>
+</html>

@@ -90,14 +90,20 @@ scp tools/demo.sh root@172.31.1.11:/tmp/
 ssh root@172.31.1.11 'cd /tmp && KARATE_BIN=/tmp sh demo.sh vitals'
 ```
 
-What a good run shows:
+What a good run shows, for every profile:
 
 - Before the injected stall, `misses=0` while `karate-ctl load 3` spins at priority 10
 - After `fault stall`, `state=Failsafe` and `misses=1`
 - The control process logs `karate alert -> Failsafe` from the priority-50 thread
 - After `reset`, `state=Normal`
 
-For the infusion profile, `sh demo.sh infusion` uses the same stall. `karate-ctl fault occlusion` is the plant fault: command goes to `0.00` ml/h and stays there until reset.
+`sh demo.sh <profile>` takes `vitals`, `infusion`, `pacemaker`, `ventilator`, `surgical`, or `portable`. After the stall and the reset, three profiles inject their plant fault:
+
+- `pacemaker` — `fault arrhythmia`, then Failsafe in VVI. `karate-ctl insight` prints the Relate line. The graph directory is `pacemaker-graph` in the working directory.
+- `ventilator` — `fault overpressure`, then `blower=0` and `exp=1`.
+- `surgical` — `fault force`, then `stop=1`.
+
+`vitals`, `infusion`, and `portable` stop after the shared stall. Their plant faults are manual: `karate-ctl fault sensor` for vitals and portable, `karate-ctl fault occlusion` for infusion. Occlusion holds the command at `0.00` ml/h until reset. Portable prints `battery` and `power` on the status line; a low battery does not latch.
 
 ## 4. What is not claimed
 

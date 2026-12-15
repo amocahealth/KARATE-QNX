@@ -16,6 +16,7 @@ void karate_snap_store(const void *bytes, size_t n);
 void karate_snap_load(void *bytes, size_t n);
 void karate_post_command(int kind, int value);
 int karate_take_command(int *kind, int *value);
+void karate_insight_store(const void *bytes, size_t n);
 int karate_resmgr_ready(void);
 int karate_resmgr_run(const char *path, int priority);
 int karate_client_open(const char *path);

@@ -4,6 +4,9 @@
 #
 #   KARATE_BIN=/tmp sh demo.sh vitals
 #   KARATE_BIN=/tmp sh demo.sh infusion
+#   KARATE_BIN=/tmp sh demo.sh pacemaker
+#   KARATE_BIN=/tmp sh demo.sh ventilator
+#   KARATE_BIN=/tmp sh demo.sh surgical
 set -eu
 
 PROFILE=${1:-vitals}
@@ -80,6 +83,77 @@ case "$line" in
         exit 1
         ;;
 esac
+
+if [ "$PROFILE" = "pacemaker" ]; then
+    echo "== insight =="
+    "$BIN/karate-ctl" insight || true
+
+    echo "== arrhythmia =="
+    "$BIN/karate-ctl" fault arrhythmia
+    sleep 2
+    line=$(cat /dev/karate)
+    echo "$line"
+    "$BIN/karate-ctl" insight || true
+    case "$line" in
+        *state=Failsafe*mode=VVI*) ;;
+        *)
+            echo "expected Failsafe VVI after arrhythmia" >&2
+            cat /tmp/karate-rt.log >&2 || true
+            kill "$pid" 2>/dev/null || true
+            exit 1
+            ;;
+    esac
+
+    echo "== reset after arrhythmia =="
+    "$BIN/karate-ctl" reset
+    sleep 1
+    line=$(cat /dev/karate)
+    echo "$line"
+    case "$line" in
+        *state=Normal*mode=AAI*) ;;
+        *)
+            echo "expected Normal AAI after reset" >&2
+            kill "$pid" 2>/dev/null || true
+            exit 1
+            ;;
+    esac
+fi
+
+if [ "$PROFILE" = "ventilator" ]; then
+    echo "== overpressure =="
+    "$BIN/karate-ctl" fault overpressure
+    sleep 1
+    line=$(cat /dev/karate)
+    echo "$line"
+    case "$line" in
+        *state=Failsafe*blower=0*exp=1*) ;;
+        *)
+            echo "expected Failsafe with the blower off and the expiratory path open" >&2
+            kill "$pid" 2>/dev/null || true
+            exit 1
+            ;;
+    esac
+    "$BIN/karate-ctl" reset
+    sleep 1
+fi
+
+if [ "$PROFILE" = "surgical" ]; then
+    echo "== force limit =="
+    "$BIN/karate-ctl" fault force
+    sleep 1
+    line=$(cat /dev/karate)
+    echo "$line"
+    case "$line" in
+        *state=Failsafe*stop=1*) ;;
+        *)
+            echo "expected Failsafe with stop=1" >&2
+            kill "$pid" 2>/dev/null || true
+            exit 1
+            ;;
+    esac
+    "$BIN/karate-ctl" reset
+    sleep 1
+fi
 
 echo "== alert log =="
 grep "karate alert" /tmp/karate-rt.log || true

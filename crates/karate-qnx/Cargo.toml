@@ -20,3 +20,4 @@ path = "src/bin/karate-ctl.rs"
 
 [dependencies]
 karate-core = { path = "../karate-core" }
+relate = { version = "1.6", default-features = false }

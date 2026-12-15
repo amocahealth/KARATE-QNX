@@ -26,11 +26,12 @@ _Static_assert(sizeof(struct karate_metrics) == KARATE_METRICS_BYTES, "metrics s
 _Static_assert(sizeof(struct karate_sample) == KARATE_SAMPLE_BYTES, "sample size");
 _Static_assert(offsetof(struct karate_shared, metrics) == 56, "metrics offset");
 _Static_assert(offsetof(struct karate_shared, sample) == 128, "sample offset");
-_Static_assert(offsetof(struct karate_shared, line_len) == 172, "line offset");
+_Static_assert(offsetof(struct karate_shared, line_len) == 212, "line offset");
 _Static_assert(sizeof(struct karate_shared) == KARATE_SHARED_BYTES, "shared size");
 
 static pthread_mutex_t g_mu;
 static struct karate_shared g_snap;
+static char g_insight[KARATE_INSIGHT_CAP];
 static int g_cmd_pending;
 static int g_cmd_kind;
 static int g_cmd_value;
@@ -139,6 +140,16 @@ void karate_post_command(int kind, int value) {
     pthread_mutex_unlock(&g_mu);
 }
 
+void karate_insight_store(const void *bytes, size_t n) {
+    if (n >= KARATE_INSIGHT_CAP) {
+        n = KARATE_INSIGHT_CAP - 1;
+    }
+    pthread_mutex_lock(&g_mu);
+    memset(g_insight, 0, sizeof g_insight);
+    memcpy(g_insight, bytes, n);
+    pthread_mutex_unlock(&g_mu);
+}
+
 int karate_take_command(int *kind, int *value) {
     int pending;
     pthread_mutex_lock(&g_mu);
@@ -214,6 +225,10 @@ static int load_payload(unsigned dcmd, void *dst, unsigned *nbytes) {
         memcpy(dst, &g_snap.sample, sizeof g_snap.sample);
         *nbytes = sizeof g_snap.sample;
         break;
+    case KARATE_DCMD_GET_INSIGHT:
+        memcpy(dst, g_insight, KARATE_INSIGHT_CAP);
+        *nbytes = KARATE_INSIGHT_CAP;
+        break;
     default:
         pthread_mutex_unlock(&g_mu);
         return ENOSYS;
@@ -229,7 +244,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, iofunc_ocb_t *ocb)
     size_t payload_size = 0;
     int32_t in_value = 0;
     unsigned nbytes = 0;
-    unsigned char payload[KARATE_METRICS_BYTES];
+    unsigned char payload[KARATE_INSIGHT_CAP];
     int can_read;
     int can_write;
 
@@ -252,6 +267,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, iofunc_ocb_t *ocb)
     case KARATE_DCMD_GET_STATUS:
     case KARATE_DCMD_GET_METRICS:
     case KARATE_DCMD_GET_SAMPLE:
+    case KARATE_DCMD_GET_INSIGHT:
         if (!can_read) {
             return EPERM;
         }

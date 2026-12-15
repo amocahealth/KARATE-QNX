@@ -3,6 +3,7 @@ use std::process::ExitCode;
 use karate_core::{Engine, FaultKind, ProfileId};
 
 pub mod host;
+mod ui;
 
 #[cfg(target_os = "nto")]
 pub mod nto;
@@ -22,6 +23,11 @@ where
     let start = clock();
     if engine.take_stall() {
         let limit = engine.budget().miss_cycles;
+        while clock().wrapping_sub(start) <= limit {
+            core::hint::spin_loop();
+        }
+    } else if engine.take_warn() {
+        let limit = engine.budget().warn_cycles;
         while clock().wrapping_sub(start) <= limit {
             core::hint::spin_loop();
         }
@@ -49,6 +55,22 @@ pub fn expect_fault_outcome(
             state == karate_core::RunState::Failsafe
         }
         Some(FaultKind::Occlusion) => misses == 0 && state == karate_core::RunState::Normal,
+        Some(FaultKind::Arrhythmia) if profile == ProfileId::Pacemaker => {
+            state == karate_core::RunState::Failsafe
+        }
+        Some(FaultKind::Arrhythmia) => misses == 0 && state == karate_core::RunState::Normal,
+        Some(FaultKind::Overpressure) if profile == ProfileId::Ventilator => {
+            state == karate_core::RunState::Failsafe
+        }
+        Some(FaultKind::Overpressure) => misses == 0 && state == karate_core::RunState::Normal,
+        Some(FaultKind::Force) if profile == ProfileId::Surgical => {
+            state == karate_core::RunState::Failsafe
+        }
+        Some(FaultKind::Force) => misses == 0 && state == karate_core::RunState::Normal,
+        Some(FaultKind::Motion) if profile == ProfileId::Surgical => {
+            state == karate_core::RunState::Failsafe
+        }
+        Some(FaultKind::Motion) => misses == 0 && state == karate_core::RunState::Normal,
         Some(FaultKind::None) => misses == 0 && state == karate_core::RunState::Normal,
     }
 }

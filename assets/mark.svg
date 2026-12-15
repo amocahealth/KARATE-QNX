@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Karate">
+  <rect width="64" height="64" fill="#12140f"/>
+  <circle cx="32" cy="32" r="22" fill="none" stroke="#9cba73" stroke-width="1.6"/>
+  <path d="M10 32h6M48 32h6M32 10v6M32 48v6" fill="none" stroke="#ebe6d6" stroke-width="1.6" stroke-linecap="square"/>
+  <path d="M16 32h6l3-5 4 11 5-20 5 26 4-12h5" fill="none" stroke="#ebe6d6" stroke-width="1.7" stroke-linejoin="miter" stroke-linecap="square"/>
+</svg>
