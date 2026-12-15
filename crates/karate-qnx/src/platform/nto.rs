@@ -113,8 +113,9 @@ fn recv(chid: i32) -> Result<(i32, i32), ExitCode> {
 }
 
 pub fn serve(opts: Opts) -> ExitCode {
-    if opts.console {
-        eprintln!("--console is a host session. On QNX, use karate-ctl against /dev/karate.");
+    if opts.ui || opts.console {
+        let flag = if opts.ui { "--ui" } else { "--console" };
+        eprintln!("{flag} is a host session. On QNX, use karate-ctl against /dev/karate.");
         return ExitCode::from(2);
     }
     let cycles_per_sec = unsafe { karate_cycles_per_sec() };

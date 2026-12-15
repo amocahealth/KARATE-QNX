@@ -29,9 +29,12 @@ cargo test --workspace
 cargo run -p karate-qnx --bin karated -- --profile vitals
 cargo run -p karate-qnx --bin karated -- --profile infusion --demo-fault occlusion
 cargo run -p karate-qnx --bin karated -- --profile infusion --console
+cargo run -p karate-qnx --bin karated -- --profile infusion --ui
 ```
 
-The batch host run prints one status line per hundred cycles and exits. `--console` paces that same loop at 10 ms and reads operator lines until `quit`:
+The batch host run prints one status line per hundred cycles and exits. `--console` paces that same loop at 10 ms and reads operator lines until `quit`. `--ui` serves the same session at <http://127.0.0.1:4173>.
+
+On the panel, Late cycle enters Warning and clears after 10 on-time cycles. Occlusion latches Failsafe, stops the command, and raises pressure. Reset returns to Normal and keeps the volume already delivered.
 
 ```text
 fault occlusion
@@ -39,7 +42,7 @@ reset
 quit
 ```
 
-`fault occlusion` latches Failsafe and stops the command. `reset` returns to Normal and keeps the volume already delivered. The host binary does not create `/dev/karate`. `karate-ctl` does that only on QNX.
+The host binary does not create `/dev/karate`. `karate-ctl` does that only on QNX.
 
 ## QNX
 

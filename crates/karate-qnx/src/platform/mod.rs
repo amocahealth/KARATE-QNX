@@ -3,6 +3,7 @@ use std::process::ExitCode;
 use karate_core::{Engine, FaultKind, ProfileId};
 
 pub mod host;
+mod ui;
 
 #[cfg(target_os = "nto")]
 pub mod nto;
@@ -22,6 +23,11 @@ where
     let start = clock();
     if engine.take_stall() {
         let limit = engine.budget().miss_cycles;
+        while clock().wrapping_sub(start) <= limit {
+            core::hint::spin_loop();
+        }
+    } else if engine.take_warn() {
+        let limit = engine.budget().warn_cycles;
         while clock().wrapping_sub(start) <= limit {
             core::hint::spin_loop();
         }

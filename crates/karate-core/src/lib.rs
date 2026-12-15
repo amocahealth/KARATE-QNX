@@ -15,8 +15,9 @@ pub use engine::Engine;
 pub use machine::{Machine, RunState, Stimulus, GOOD_CYCLES_TO_CLEAR_WARNING};
 pub use metrics::{cycles_to_ns, LatencyStats};
 pub use model::{
-    format_line, parse_x100, Anomaly, Command, FaultKind, MetricsBlob, ProfileId, SampleBlob,
-    SharedSnap, StatusBlob, DCMD_GET_METRICS, DCMD_GET_SAMPLE, DCMD_GET_STATUS, DCMD_INJECT_FAULT,
-    DCMD_RESET, DCMD_SET_SETPOINT, FAST_PERIOD_NS, SHARED_SNAP_BYTES, SLOW_PERIOD_NS,
+    fmt_x100, format_line, parse_x100, Anomaly, Command, FaultKind, MetricsBlob, ProfileId,
+    SampleBlob, SharedSnap, StatusBlob, DCMD_GET_METRICS, DCMD_GET_SAMPLE, DCMD_GET_STATUS,
+    DCMD_INJECT_FAULT, DCMD_RESET, DCMD_SET_SETPOINT, FAST_PERIOD_NS, SHARED_SNAP_BYTES,
+    SLOW_PERIOD_NS,
 };
 pub use profile::{DeviceProfile, InfusionProfile, VitalsProfile};

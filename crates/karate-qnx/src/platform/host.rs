@@ -1,17 +1,23 @@
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use karate_core::{
-    DeviceProfile, Engine, FaultKind, InfusionProfile, ProfileId, SharedSnap, VitalsProfile,
+    DeviceProfile, Engine, FaultKind, InfusionProfile, ProfileId, RunState, SharedSnap,
+    VitalsProfile,
 };
 
+use super::ui::{self, PanelView, PANEL_ADDR};
 use super::{exit_code, expect_fault_outcome, fault_cycle, run_cycle, HOST_CPS, HOST_STEP_CYCLES};
 use crate::app::{parse_console_line, ConsoleAction, Opts, CTL_USAGE};
 
 const CONSOLE_PACE: Duration = Duration::from_millis(10);
+/// Ten on-time cycles clear Warning. At the console pace that is 100 ms,
+/// which the panel poll cannot show. Stretch those cycles so the count is readable.
+const UI_WARN_PACE: Duration = Duration::from_millis(200);
 
 pub fn simulate(opts: Opts) -> ExitCode {
     match opts.profile {
@@ -21,8 +27,8 @@ pub fn simulate(opts: Opts) -> ExitCode {
 }
 
 fn dispatch<P: DeviceProfile>(engine: Engine<P>, opts: &Opts) -> ExitCode {
-    if opts.console {
-        run_console(engine, opts)
+    if opts.console || opts.ui {
+        run_session(engine, opts)
     } else {
         run(engine, opts)
     }
@@ -76,15 +82,40 @@ fn run<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode {
     exit_code(ok)
 }
 
-fn run_console<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode {
-    eprintln!(
-        "karated host console (not QNX). profile={}",
-        opts.profile.as_str()
-    );
-    eprintln!("commands: status, fault stall|sensor|occlusion, setpoint <value>, reset, quit");
-    let commands = console_commands();
+fn run_session<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode {
+    if opts.ui {
+        eprintln!(
+            "karated host panel (not QNX). profile={}",
+            opts.profile.as_str()
+        );
+        eprintln!("open http://{PANEL_ADDR}");
+    } else {
+        eprintln!(
+            "karated host console (not QNX). profile={}",
+            opts.profile.as_str()
+        );
+        eprintln!(
+            "commands: status, fault warn|stall|sensor|occlusion, setpoint <value>, reset, quit"
+        );
+    }
+    let (tx, rx) = mpsc::channel();
+    let live = Arc::new(Mutex::new(PanelView {
+        snap: SharedSnap::zero(),
+        good_streak: 0,
+    }));
+    if opts.ui {
+        if let Err(err) = ui::start_panel(tx, Arc::clone(&live)) {
+            eprintln!("{err}");
+            return ExitCode::from(1);
+        }
+    } else {
+        spawn_stdin(tx);
+    }
     let mut snap = engine.on_slow();
-    write_snap(&snap);
+    publish(&live, &engine, snap);
+    if opts.console {
+        write_snap(&snap);
+    }
     let mut now = 0u64;
     let mut clock = || {
         let sample = now;
@@ -94,25 +125,34 @@ fn run_console<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode
     let mut index = 0u64;
     let mut last_state = engine.state();
     loop {
-        if take_commands(&commands, &mut engine, &snap) {
+        if take_commands(&rx, &mut engine, &snap) {
             return ExitCode::SUCCESS;
         }
         if index > 0 && index % 100 == 0 {
-            let _ = engine.on_slow();
+            snap = engine.on_slow();
+            publish(&live, &engine, snap);
         }
         snap = run_cycle(&mut engine, &mut clock);
+        publish(&live, &engine, snap);
         index += 1;
         let state = engine.state();
-        if state != last_state || index % 100 == 0 {
+        let changed = state != last_state;
+        if opts.console && (changed || index % 100 == 0) {
             write_snap(&snap);
+        }
+        if changed {
             last_state = state;
         }
-        thread::sleep(CONSOLE_PACE);
+        let pace = if opts.ui && state == RunState::Warning {
+            UI_WARN_PACE
+        } else {
+            CONSOLE_PACE
+        };
+        thread::sleep(pace);
     }
 }
 
-fn console_commands() -> mpsc::Receiver<ConsoleAction> {
-    let (tx, rx) = mpsc::channel();
+fn spawn_stdin(tx: mpsc::Sender<ConsoleAction>) {
     thread::spawn(move || {
         let stdin = io::stdin();
         for line in stdin.lock().lines() {
@@ -132,7 +172,12 @@ fn console_commands() -> mpsc::Receiver<ConsoleAction> {
         }
         let _ = tx.send(ConsoleAction::Quit);
     });
-    rx
+}
+
+fn publish<P: DeviceProfile>(live: &Mutex<PanelView>, engine: &Engine<P>, snap: SharedSnap) {
+    let mut slot = live.lock().unwrap_or_else(|err| err.into_inner());
+    slot.good_streak = engine.good_streak();
+    slot.snap = snap;
 }
 
 /// Applies every command waiting on the channel. `true` means the operator quit.
@@ -265,6 +310,27 @@ mod tests {
         assert_eq!(snap.sample.command_ml_h_x100, 0);
         tx.send(ConsoleAction::Quit).unwrap();
         assert!(take_commands(&rx, &mut engine, &snap));
+    }
+
+    #[test]
+    fn late_cycle_warns_then_ten_good_cycles_clear() {
+        let mut engine = Engine::new(VitalsProfile::new(), HOST_CPS);
+        let mut clock = clock(HOST_STEP_CYCLES);
+        engine.post(Command::LatencyWarn);
+        let snap = run_cycle(&mut engine, &mut clock);
+        assert_eq!(snap.status.state, RunState::Warning as u32);
+        assert_eq!(engine.misses(), 0);
+        assert_eq!(engine.good_streak(), 0);
+        for i in 1..=10 {
+            run_cycle(&mut engine, &mut clock);
+            if i < 10 {
+                assert_eq!(engine.state(), RunState::Warning);
+                assert_eq!(engine.good_streak(), i);
+            }
+        }
+        assert_eq!(engine.state(), RunState::Normal);
+        assert_eq!(engine.good_streak(), 0);
+        assert_eq!(engine.misses(), 0);
     }
 
     #[test]

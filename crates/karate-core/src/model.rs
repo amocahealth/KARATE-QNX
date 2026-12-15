@@ -89,6 +89,8 @@ pub enum Anomaly {
 pub enum Command {
     Setpoint(i32),
     Fault(FaultKind),
+    /// One fast cycle past the warn budget and short of the miss budget.
+    LatencyWarn,
     Reset,
 }
 

@@ -8,6 +8,7 @@ pub struct Opts {
     pub cycles: u64,
     pub demo_fault: Option<FaultKind>,
     pub console: bool,
+    pub ui: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,12 +26,14 @@ pub enum Cli {
 pub const KARATED_USAGE: &str = "\
 karated --profile vitals|infusion [--cycles N] [--demo-fault stall|sensor|occlusion]
 karated --profile vitals|infusion --console
+karated --profile vitals|infusion --ui
 
 Host builds run a fast simulator and exit. QNX builds serve /dev/karate until killed.
 --cycles is the host run length (default 300). A demo fault is injected near cycle 200.
---console is a paced host session. It cannot be combined with --cycles or --demo-fault.
-On QNX, use karate-ctl against /dev/karate instead of --console.
-Console commands: status, fault stall|sensor|occlusion, setpoint <value>, reset, quit.
+--console is a paced host session. --ui serves http://127.0.0.1:4173.
+Neither can be combined with the other, with --cycles, or with --demo-fault.
+On QNX, use karate-ctl against /dev/karate instead of --console or --ui.
+Commands: status, fault warn|stall|sensor|occlusion, setpoint <value>, reset, quit.
 Setpoint units: heart rate for vitals, ml/h for infusion (25 or 25.5).
 ";
 
@@ -56,6 +59,7 @@ where
     let mut cycles_set = false;
     let mut demo_fault = None;
     let mut console = false;
+    let mut ui = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg.as_ref();
@@ -85,6 +89,7 @@ where
                 cycles_set = true;
             }
             "--console" => console = true,
+            "--ui" => ui = true,
             "--demo-fault" => {
                 let value = args
                     .next()
@@ -95,14 +100,21 @@ where
         }
     }
     let profile = profile.ok_or_else(|| "--profile is required".to_string())?;
+    if console && ui {
+        return Err("--ui cannot be combined with --console".to_string());
+    }
     if console && (cycles_set || demo_fault.is_some()) {
         return Err("--console cannot be combined with --cycles or --demo-fault".to_string());
+    }
+    if ui && (cycles_set || demo_fault.is_some()) {
+        return Err("--ui cannot be combined with --cycles or --demo-fault".to_string());
     }
     Ok(Cli::Run(Opts {
         profile,
         cycles,
         demo_fault,
         console,
+        ui,
     }))
 }
 
@@ -137,13 +149,19 @@ pub fn parse_console_line(line: &str) -> Result<Option<ConsoleAction>, String> {
         "fault" => {
             let name = parts
                 .next()
-                .ok_or_else(|| "fault needs stall, sensor, or occlusion".to_string())?;
+                .ok_or_else(|| "fault needs warn, stall, sensor, or occlusion".to_string())?;
             if parts.next().is_some() {
                 return Err("fault takes one argument".to_string());
             }
-            Ok(Some(ConsoleAction::Post(Command::Fault(parse_fault(
-                name,
-            )?))))
+            if name == "warn" {
+                return Ok(Some(ConsoleAction::Post(Command::LatencyWarn)));
+            }
+            match FaultKind::parse(name) {
+                Some(FaultKind::None) | None => {
+                    Err("fault needs warn, stall, sensor, or occlusion".to_string())
+                }
+                Some(fault) => Ok(Some(ConsoleAction::Post(Command::Fault(fault)))),
+            }
         }
         "setpoint" => {
             let value = parts
@@ -266,6 +284,22 @@ mod tests {
     }
 
     #[test]
+    fn parses_ui_and_rejects_the_scripted_flags() {
+        let cli = parse(["--profile", "infusion", "--ui"]).unwrap();
+        match cli {
+            Cli::Run(opts) => {
+                assert!(opts.ui);
+                assert!(!opts.console);
+            }
+            Cli::Help => panic!("expected a run"),
+        }
+        assert!(parse(["--profile", "vitals", "--ui", "--console"]).is_err());
+        assert!(parse(["--profile", "vitals", "--ui", "--cycles", "20"]).is_err());
+        assert!(parse(["--profile", "vitals", "--ui", "--demo-fault", "stall"]).is_err());
+        assert!(parse(["--profile", "vitals", "--demo-fault", "warn"]).is_err());
+    }
+
+    #[test]
     fn parses_console_commands() {
         assert_eq!(parse_console_line("  ").unwrap(), None);
         assert_eq!(
@@ -283,6 +317,10 @@ mod tests {
         assert_eq!(
             parse_console_line("fault occlusion").unwrap(),
             Some(ConsoleAction::Post(Command::Fault(FaultKind::Occlusion)))
+        );
+        assert_eq!(
+            parse_console_line("fault warn").unwrap(),
+            Some(ConsoleAction::Post(Command::LatencyWarn))
         );
         assert_eq!(
             parse_console_line("setpoint 25.5").unwrap(),
