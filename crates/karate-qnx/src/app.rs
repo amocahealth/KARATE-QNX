@@ -1,12 +1,20 @@
 use std::process::ExitCode;
 
-use karate_core::{FaultKind, ProfileId};
+use karate_core::{parse_x100, Command, FaultKind, ProfileId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opts {
     pub profile: ProfileId,
     pub cycles: u64,
     pub demo_fault: Option<FaultKind>,
+    pub console: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsoleAction {
+    Status,
+    Post(Command),
+    Quit,
 }
 
 pub enum Cli {
@@ -16,9 +24,13 @@ pub enum Cli {
 
 pub const KARATED_USAGE: &str = "\
 karated --profile vitals|infusion [--cycles N] [--demo-fault stall|sensor|occlusion]
+karated --profile vitals|infusion --console
 
 Host builds run a fast simulator and exit. QNX builds serve /dev/karate until killed.
 --cycles is the host run length (default 300). A demo fault is injected near cycle 200.
+--console is a paced host session. It cannot be combined with --cycles or --demo-fault.
+On QNX, use karate-ctl against /dev/karate instead of --console.
+Console commands: status, fault stall|sensor|occlusion, setpoint <value>, reset, quit.
 Setpoint units: heart rate for vitals, ml/h for infusion (25 or 25.5).
 ";
 
@@ -41,7 +53,9 @@ where
 {
     let mut profile = None;
     let mut cycles = 300u64;
+    let mut cycles_set = false;
     let mut demo_fault = None;
+    let mut console = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg.as_ref();
@@ -68,7 +82,9 @@ where
                 if cycles == 0 {
                     return Err("--cycles needs a positive number".to_string());
                 }
+                cycles_set = true;
             }
+            "--console" => console = true,
             "--demo-fault" => {
                 let value = args
                     .next()
@@ -79,11 +95,69 @@ where
         }
     }
     let profile = profile.ok_or_else(|| "--profile is required".to_string())?;
+    if console && (cycles_set || demo_fault.is_some()) {
+        return Err("--console cannot be combined with --cycles or --demo-fault".to_string());
+    }
     Ok(Cli::Run(Opts {
         profile,
         cycles,
         demo_fault,
+        console,
     }))
+}
+
+/// One operator line from the host console. A blank line is ignored.
+pub fn parse_console_line(line: &str) -> Result<Option<ConsoleAction>, String> {
+    let line = line.trim();
+    if line.is_empty() {
+        return Ok(None);
+    }
+    let mut parts = line.split_whitespace();
+    let verb = parts.next().unwrap_or("");
+    let extra = |name: &str| format!("{name} takes no arguments");
+    match verb {
+        "status" => {
+            if parts.next().is_some() {
+                return Err(extra("status"));
+            }
+            Ok(Some(ConsoleAction::Status))
+        }
+        "quit" => {
+            if parts.next().is_some() {
+                return Err(extra("quit"));
+            }
+            Ok(Some(ConsoleAction::Quit))
+        }
+        "reset" => {
+            if parts.next().is_some() {
+                return Err(extra("reset"));
+            }
+            Ok(Some(ConsoleAction::Post(Command::Reset)))
+        }
+        "fault" => {
+            let name = parts
+                .next()
+                .ok_or_else(|| "fault needs stall, sensor, or occlusion".to_string())?;
+            if parts.next().is_some() {
+                return Err("fault takes one argument".to_string());
+            }
+            Ok(Some(ConsoleAction::Post(Command::Fault(parse_fault(
+                name,
+            )?))))
+        }
+        "setpoint" => {
+            let value = parts
+                .next()
+                .ok_or_else(|| "setpoint needs a value such as 25 or 25.5".to_string())?;
+            if parts.next().is_some() {
+                return Err("setpoint takes one value".to_string());
+            }
+            let parsed = parse_x100(value)
+                .ok_or_else(|| "setpoint needs a value such as 25 or 25.5".to_string())?;
+            Ok(Some(ConsoleAction::Post(Command::Setpoint(parsed))))
+        }
+        other => Err(format!("unknown command {other}")),
+    }
 }
 
 fn parse_profile(name: &str) -> Result<ProfileId, String> {
@@ -164,5 +238,58 @@ mod tests {
     #[test]
     fn rejects_a_missing_profile() {
         assert!(parse(["--cycles", "4"]).is_err());
+    }
+
+    #[test]
+    fn parses_console_without_a_scripted_run() {
+        let cli = parse(["--profile", "vitals", "--console"]).unwrap();
+        match cli {
+            Cli::Run(opts) => {
+                assert!(opts.console);
+                assert_eq!(opts.demo_fault, None);
+            }
+            Cli::Help => panic!("expected a run"),
+        }
+    }
+
+    #[test]
+    fn rejects_console_with_cycles_or_a_demo_fault() {
+        assert!(parse(["--profile", "vitals", "--console", "--cycles", "20"]).is_err());
+        assert!(parse([
+            "--profile",
+            "infusion",
+            "--demo-fault",
+            "occlusion",
+            "--console",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn parses_console_commands() {
+        assert_eq!(parse_console_line("  ").unwrap(), None);
+        assert_eq!(
+            parse_console_line("status").unwrap(),
+            Some(ConsoleAction::Status)
+        );
+        assert_eq!(
+            parse_console_line("quit").unwrap(),
+            Some(ConsoleAction::Quit)
+        );
+        assert_eq!(
+            parse_console_line("reset").unwrap(),
+            Some(ConsoleAction::Post(Command::Reset))
+        );
+        assert_eq!(
+            parse_console_line("fault occlusion").unwrap(),
+            Some(ConsoleAction::Post(Command::Fault(FaultKind::Occlusion)))
+        );
+        assert_eq!(
+            parse_console_line("setpoint 25.5").unwrap(),
+            Some(ConsoleAction::Post(Command::Setpoint(2_550)))
+        );
+        assert!(parse_console_line("fault").is_err());
+        assert!(parse_console_line("setpoint").is_err());
+        assert!(parse_console_line("nope").is_err());
     }
 }

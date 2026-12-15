@@ -113,6 +113,10 @@ fn recv(chid: i32) -> Result<(i32, i32), ExitCode> {
 }
 
 pub fn serve(opts: Opts) -> ExitCode {
+    if opts.console {
+        eprintln!("--console is a host session. On QNX, use karate-ctl against /dev/karate.");
+        return ExitCode::from(2);
+    }
     let cycles_per_sec = unsafe { karate_cycles_per_sec() };
     if cycles_per_sec < 1_000 {
         eprintln!("cycles_per_sec={cycles_per_sec} is unusable");

@@ -28,9 +28,18 @@ KARATE-QNX is the timing, monitoring, and failsafe substrate those devices share
 cargo test --workspace
 cargo run -p karate-qnx --bin karated -- --profile vitals
 cargo run -p karate-qnx --bin karated -- --profile infusion --demo-fault occlusion
+cargo run -p karate-qnx --bin karated -- --profile infusion --console
 ```
 
-The host binary prints one status line per hundred cycles and exits. It does not create `/dev/karate`. `karate-ctl` does that only on QNX.
+The batch host run prints one status line per hundred cycles and exits. `--console` paces that same loop at 10 ms and reads operator lines until `quit`:
+
+```text
+fault occlusion
+reset
+quit
+```
+
+`fault occlusion` latches Failsafe and stops the command. `reset` returns to Normal and keeps the volume already delivered. The host binary does not create `/dev/karate`. `karate-ctl` does that only on QNX.
 
 ## QNX
 
