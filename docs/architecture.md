@@ -73,7 +73,7 @@ Deadline miss outranks a profile anomaly. A critical anomaly outranks a mere war
 
 ## `/dev/karate`
 
-`read` returns one text line:
+`read` returns one text line. The prefix is the same for every profile. The suffix is whatever that profile's `live_suffix` writes.
 
 ```text
 state=Normal profile=vitals cycles=100 misses=0 lat_us=12/40/80 alarm=0 valid=1 hr=72 spo2=98 nibp=120/80 temp_c=36.6 last_hr=72 last_spo2=98 slow=1
@@ -85,9 +85,44 @@ state=Normal profile=vitals cycles=100 misses=0 lat_us=12/40/80 alarm=0 valid=1 
 | --- | --- | --- |
 | `GET_STATUS` | device to client | State, misses, latency in ns, alarm, valid |
 | `GET_METRICS` | device to client | Same latency plus the raw cycle counts |
-| `GET_SAMPLE` | device to client | Vitals or infusion values |
-| `SET_SETPOINT` | client to device | `value_x100`: HR×100 or ml/h×100 |
-| `INJECT_FAULT` | client to device | 1 stall, 2 sensor, 3 occlusion |
-| `RESET` | client to device | Operator acknowledge |
+| `GET_SAMPLE` | device to client | The 84-byte sample. Unused channels are zero |
+| `SET_SETPOINT` | client to device | `value_x100` in hundredths. The profile decides the unit and the accepted range |
+| `INJECT_FAULT` | client to device | Fault code below. The control thread applies it on the next fast pulse |
+| `RESET` | client to device | Operator acknowledge. Leaves Failsafe |
+| `GET_INSIGHT` | device to client | 256-byte Relate summary. Copied from a buffer beside the snapshot. Empty unless the profile is pacemaker |
 
-`karate-ctl status` uses `read` and `GET_METRICS`. The other subcommands are the matching `devctl`.
+`SET_SETPOINT` units:
+
+| Profile | Unit of `value_x100` | Accepted |
+| --- | --- | --- |
+| vitals, portable, pacemaker | bpm × 100 (`72` is `7200`) | Pacemaker keeps 50..120 and refuses the rest. Vitals and portable store HR as `value / 100` |
+| infusion | ml/h × 100 | 0..1000 ml/h |
+| ventilator | cmH2O × 100 | 5.00..40.00 |
+| surgical | mm × 100 | 0..500.00 mm |
+
+`INJECT_FAULT` codes:
+
+| Code | Name | Who acts on it |
+| --- | --- | --- |
+| 1 | `stall` | Control thread spins past the 2 ms budget. Miss count increments |
+| 2 | `sensor` | The profile returns `SensorInvalid` |
+| 3 | `occlusion` | Infusion only. Other profiles leave it unused |
+| 4 | `arrhythmia` | Pacemaker only |
+| 5 | `overpressure` | Ventilator only |
+| 6 | `force` | Surgical only |
+| 7 | `motion` | Surgical only |
+
+A fault the profile does not handle does not change the run state.
+
+`GET_SAMPLE` channels, and which profile writes them:
+
+| Field | Written by |
+| --- | --- |
+| `hr_bpm`, `spo2_pct`, `nibp_sys`, `nibp_dia`, `temp_c_x10` | Vitals and portable. Pacemaker writes sensed HR in `hr_bpm` |
+| `setpoint_ml_h_x100`, `command_ml_h_x100`, `pressure_mmhg_x100`, `volume_ml_x100`, `occlusion` | Infusion. Ventilator and surgical also store their setpoint in `setpoint_ml_h_x100` |
+| `paced_bpm` | Pacemaker |
+| `paw_cmh2o_x100`, `tidal_ml_x100`, `blower_pct`, `expiratory_open` | Ventilator |
+| `position_mm_x100`, `force_n_x100`, `stop` | Surgical |
+| `battery_pct`, `power_state` | Portable. `power_state` is 1 for battery and 2 at 20% or below |
+
+`karate-ctl status` uses `read` and `GET_METRICS`. `karate-ctl insight` uses `GET_INSIGHT`. The other subcommands are the matching `devctl`.

@@ -13,6 +13,16 @@ Implement the trait in `crates/karate-core/src/profile.rs`:
 
 Then add the variant to `ProfileId`, the `Engine` construction in `crates/karate-qnx/src/platform/host.rs` and `nto.rs`, and a unit test that a critical return latches Failsafe and that `enter_failsafe` holds the safe command across a later healthy `on_fast`.
 
+The blobs in `include/karate_devctl.h` are shared. Prefer putting new numbers in the existing sample fields only when they already mean that quantity. A profile that needs extra channels should extend `SampleBlob` and the C struct in one change, then update the size asserts (`KARATE_SAMPLE_BYTES`, `KARATE_SHARED_BYTES`, and the `offset_of` checks). Do not append a field without updating both layouts. Mode names and other short text belong in `live_suffix`, not in the sample blob.
+
+## Vitals
+
+`VitalsProfile` reports HR, SpO2, and NIBP on the fast cycle and temperature on the slow cycle. The defaults are HR 72, SpO2 98, NIBP 120/80, and 36.6 °C. `fault sensor`, or an HR outside 40..150, latches Failsafe, marks the sample invalid, and keeps the last in-range HR and SpO2 in the text line. `set_setpoint` stores heart rate as hundredths divided by 100.
+
+## Infusion
+
+`InfusionProfile` delivers 25.00 ml/h by default. Volume accumulates in 0.01 ml steps. `fault occlusion` forces pressure to 300 mmHg, the command to 0 ml/h, and Failsafe. Reset clears the occlusion and keeps the volume already delivered. `set_setpoint` accepts 0..1000 ml/h in hundredths.
+
 ## Pacemaker
 
 `PacemakerProfile` simulates an ECG from a fixed resting interval (about 70 bpm) and paces in AAI. `hr_bpm` in the sample is the sensed rate. `paced_bpm` is the paced rate. Mode, rhythm, score, and RR stay in the status line.
@@ -27,8 +37,6 @@ Insignia, in `crates/karate-qnx/src/insignia.rs`, is not part of the profile. It
 - tachy or irregular: keep the current paced rate
 
 Confidence is 80 when the last three stored classes agree, otherwise 40. Below 40, or while Failsafe is latched, nothing is posted. The graph still records the event, the decision (`accepted=0`), and the therapy. Host runs use `:memory:`. QNX opens the directory `pacemaker-graph` (JSON snapshot; the crate is built without the Parquet feature). If Relate fails to open, pacing continues on the compiled-in limits.
-
-The blobs in `include/karate_devctl.h` are shared. Prefer putting new numbers in the existing sample fields only when they already mean that quantity. A ventilator that needs extra channels should extend `SampleBlob` and the C struct in one change, then update the size asserts (`KARATE_SAMPLE_BYTES`, `KARATE_SHARED_BYTES`, and the `offset_of` checks). Do not append a field without updating both layouts.
 
 ## Ventilator
 
@@ -54,4 +62,4 @@ The blobs in `include/karate_devctl.h` are shared. Prefer putting new numbers in
 | `force` | Surgical profile only | Force 15.00 N, stop published, Failsafe |
 | `motion` | Surgical profile only | Position frozen, stop after 50 cycles, Failsafe |
 
-`stall` is the one that proves the clock. `sensor` and `occlusion` prove that a profile anomaly uses the same latch.
+`stall` is the one that proves the clock: `misses` increments. Every other row proves that a profile anomaly uses the same latch and leaves `misses` unchanged. A named fault on the wrong profile is a no-op.
