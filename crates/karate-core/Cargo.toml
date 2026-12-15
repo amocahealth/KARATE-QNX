@@ -1,0 +1,9 @@
+[package]
+name = "karate-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Host-testable timing, failsafe, and device-profile core for KARATE-QNX"
+license = "MIT"
+
+[dependencies]
