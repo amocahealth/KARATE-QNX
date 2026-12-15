@@ -1,0 +1,22 @@
+[package]
+name = "karate-qnx"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "QNX 8.0 runtime and host simulator for the KARATE-QNX foundation"
+license = "MIT"
+
+[lib]
+name = "karate_qnx"
+path = "src/lib.rs"
+
+[[bin]]
+name = "karated"
+path = "src/bin/karated.rs"
+
+[[bin]]
+name = "karate-ctl"
+path = "src/bin/karate-ctl.rs"
+
+[dependencies]
+karate-core = { path = "../karate-core" }

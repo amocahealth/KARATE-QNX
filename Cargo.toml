@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/karate-core", "crates/karate-qnx"]
+resolver = "2"
