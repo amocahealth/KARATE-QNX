@@ -1,6 +1,6 @@
 # Architecture
 
-KARATE-QNX keeps one control policy and swaps the clock underneath it. `karate-core` decides whether a cycle is on time, late, or failed. `karate-qnx` measures the cycle and publishes the result.
+Karate keeps one control policy and swaps the clock underneath it. `karate-core` decides whether a cycle is on time, late, or failed. `karate-qnx` measures the cycle and publishes the result.
 
 ```text
 timer pulses (10 ms, 1 s)

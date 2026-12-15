@@ -1,14 +1,14 @@
-# KARATE-QNX
+# Karate
 
-![KARATE-QNX: one timing seal and six device traces](assets/karate-banner.jpg)
+![Karate: one timing seal and six device traces](assets/karate-banner.jpg)
 
-Deterministic, safety-oriented real-time foundation for healthcare devices on QNX OS 8.0, written in Rust.
+Real-time control substrate for robotics and AI, written in Rust.
 
-One control loop. Six simulated devices. Failsafe stays latched until a person resets it. Colors, the seal, and what not to claim are in [docs/brand.md](docs/brand.md).
+One control loop. A deadline miss latches Failsafe until a person resets it. The reference runtime is QNX OS 8.0. The reference plants are six simulated healthcare devices, so the latch can be measured on QEMU. Colors, the seal, and what not to claim are in [docs/brand.md](docs/brand.md).
 
-Built for the QNX Global Hackathon (Robotics & Medical).
+Built for the QNX Global Hackathon (Robotics & Medical). The same loop is the piece a later hackathon can reuse for a robot joint, a vision deadline, or an on-device model: the profile owns the sample and the safe output, and the engine owns the latch.
 
-KARATE-QNX is the timing, monitoring, and failsafe substrate those devices share. It is not a clinical product and it does not connect to patients. Sensor values and the plants are simulated so the real-time behavior can be measured on QEMU.
+Karate is not a clinical product and it does not connect to patients. The repository and the QNX crate stay named `karate-qnx`. The brand is Karate.
 
 One control loop serves every profile. A fast cycle is 10 ms. A deadline miss, an invalid sensor, or a critical plant fault latches Failsafe until an operator reset. The profile decides the safe outputs. The engine decides when to latch.
 
