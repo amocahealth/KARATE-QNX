@@ -14,6 +14,7 @@ pub struct Opts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConsoleAction {
     Status,
+    Insight,
     Post(Command),
     Quit,
 }
@@ -24,28 +25,31 @@ pub enum Cli {
 }
 
 pub const KARATED_USAGE: &str = "\
-karated --profile vitals|infusion [--cycles N] [--demo-fault stall|sensor|occlusion]
-karated --profile vitals|infusion --console
-karated --profile vitals|infusion --ui
+karated --profile vitals|infusion|pacemaker [--cycles N] [--demo-fault stall|sensor|occlusion|arrhythmia]
+karated --profile vitals|infusion|pacemaker --console
+karated --profile vitals|infusion|pacemaker --ui
 
 Host builds run a fast simulator and exit. QNX builds serve /dev/karate until killed.
 --cycles is the host run length (default 300). A demo fault is injected near cycle 200.
 --console is a paced host session. --ui serves http://127.0.0.1:4173.
 Neither can be combined with the other, with --cycles, or with --demo-fault.
 On QNX, use karate-ctl against /dev/karate instead of --console or --ui.
-Commands: status, fault warn|stall|sensor|occlusion, setpoint <value>, reset, quit.
-Setpoint units: heart rate for vitals, ml/h for infusion (25 or 25.5).
+Commands: status, insight, fault warn|stall|sensor|occlusion|arrhythmia, setpoint <value>, reset, quit.
+Setpoint units: heart rate for vitals and pacemaker, ml/h for infusion (25 or 25.5).
+Pacemaker pacing accepts 50..120 bpm. The advisor reads a Relate graph off the fast cycle.
 ";
 
 pub const CTL_USAGE: &str = "\
 karate-ctl status
-karate-ctl fault stall|sensor|occlusion
+karate-ctl insight
+karate-ctl fault stall|sensor|occlusion|arrhythmia
 karate-ctl reset
 karate-ctl setpoint <value>
 karate-ctl load <seconds>
 
 status reads /dev/karate and GET_METRICS.
-setpoint is heart rate for vitals and ml/h for infusion.
+insight reads the latest Relate summary. It does not run Cypher in the client.
+setpoint is heart rate for vitals and pacemaker, and ml/h for infusion.
 load spins at priority 10 so it cannot preempt the control thread.
 ";
 
@@ -72,7 +76,7 @@ where
             "--profile" => {
                 let value = args
                     .next()
-                    .ok_or_else(|| "--profile needs vitals or infusion".to_string())?;
+                    .ok_or_else(|| "--profile needs vitals, infusion, or pacemaker".to_string())?;
                 profile = Some(parse_profile(value.as_ref())?);
             }
             "--cycles" => {
@@ -91,9 +95,9 @@ where
             "--console" => console = true,
             "--ui" => ui = true,
             "--demo-fault" => {
-                let value = args
-                    .next()
-                    .ok_or_else(|| "--demo-fault needs stall, sensor, or occlusion".to_string())?;
+                let value = args.next().ok_or_else(|| {
+                    "--demo-fault needs stall, sensor, occlusion, or arrhythmia".to_string()
+                })?;
                 demo_fault = Some(parse_fault(value.as_ref())?);
             }
             other => return Err(format!("unknown argument {other}")),
@@ -134,6 +138,12 @@ pub fn parse_console_line(line: &str) -> Result<Option<ConsoleAction>, String> {
             }
             Ok(Some(ConsoleAction::Status))
         }
+        "insight" => {
+            if parts.next().is_some() {
+                return Err(extra("insight"));
+            }
+            Ok(Some(ConsoleAction::Insight))
+        }
         "quit" => {
             if parts.next().is_some() {
                 return Err(extra("quit"));
@@ -147,9 +157,9 @@ pub fn parse_console_line(line: &str) -> Result<Option<ConsoleAction>, String> {
             Ok(Some(ConsoleAction::Post(Command::Reset)))
         }
         "fault" => {
-            let name = parts
-                .next()
-                .ok_or_else(|| "fault needs warn, stall, sensor, or occlusion".to_string())?;
+            let name = parts.next().ok_or_else(|| {
+                "fault needs warn, stall, sensor, occlusion, or arrhythmia".to_string()
+            })?;
             if parts.next().is_some() {
                 return Err("fault takes one argument".to_string());
             }
@@ -158,7 +168,7 @@ pub fn parse_console_line(line: &str) -> Result<Option<ConsoleAction>, String> {
             }
             match FaultKind::parse(name) {
                 Some(FaultKind::None) | None => {
-                    Err("fault needs warn, stall, sensor, or occlusion".to_string())
+                    Err("fault needs warn, stall, sensor, occlusion, or arrhythmia".to_string())
                 }
                 Some(fault) => Ok(Some(ConsoleAction::Post(Command::Fault(fault)))),
             }
@@ -179,13 +189,14 @@ pub fn parse_console_line(line: &str) -> Result<Option<ConsoleAction>, String> {
 }
 
 fn parse_profile(name: &str) -> Result<ProfileId, String> {
-    ProfileId::parse(name).ok_or_else(|| "profile must be vitals or infusion".to_string())
+    ProfileId::parse(name)
+        .ok_or_else(|| "profile must be vitals, infusion, or pacemaker".to_string())
 }
 
 fn parse_fault(name: &str) -> Result<FaultKind, String> {
     match FaultKind::parse(name) {
         Some(FaultKind::None) | None => {
-            Err("demo fault must be stall, sensor, or occlusion".to_string())
+            Err("demo fault must be stall, sensor, occlusion, or arrhythmia".to_string())
         }
         Some(fault) => Ok(fault),
     }
@@ -305,6 +316,10 @@ mod tests {
         assert_eq!(
             parse_console_line("status").unwrap(),
             Some(ConsoleAction::Status)
+        );
+        assert_eq!(
+            parse_console_line("insight").unwrap(),
+            Some(ConsoleAction::Insight)
         );
         assert_eq!(
             parse_console_line("quit").unwrap(),

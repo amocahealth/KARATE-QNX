@@ -282,6 +282,254 @@ impl DeviceProfile for InfusionProfile {
     }
 }
 
+pub const PACE_MIN_BPM: i32 = 50;
+pub const PACE_MAX_BPM: i32 = 120;
+pub const PACE_SAFE_BPM: i32 = 60;
+pub const PACE_HARD_MIN_BPM: i32 = 40;
+pub const PACE_HARD_MAX_BPM: i32 = 150;
+
+/// Resting interval, about 70 bpm.
+const REST_RR_NS: u64 = 857_000_000;
+/// Short-run interval, 200 bpm. Above the hard ceiling, but not yet a pause.
+const TACHY_RR_NS: u64 = 300_000_000;
+const TACHY_BEATS: u32 = 2;
+/// Quiet gap after the short run. Long enough to latch, short enough for a 300-cycle demo.
+const PAUSE_NS: u64 = 300_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RhythmRun {
+    Rest,
+    Tachy { left: u32 },
+    Pause,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaceLine {
+    pub paced: i32,
+    pub mode: String,
+    pub rhythm: String,
+    pub score: i32,
+    pub rr_ms: i32,
+}
+
+/// Pulls pacemaker fields out of a `/dev/karate` status line.
+pub fn parse_pace_line(line: &str) -> Option<PaceLine> {
+    let mut paced = None;
+    let mut mode = None;
+    let mut rhythm = None;
+    let mut score = None;
+    let mut rr_ms = None;
+    for token in line.split_whitespace() {
+        let Some((key, value)) = token.split_once('=') else {
+            continue;
+        };
+        match key {
+            "paced" => paced = value.parse().ok(),
+            "mode" => mode = Some(value.to_string()),
+            "rhythm" => rhythm = Some(value.to_string()),
+            "score" => score = value.parse().ok(),
+            "rr_ms" => rr_ms = value.parse().ok(),
+            _ => {}
+        }
+    }
+    Some(PaceLine {
+        paced: paced?,
+        mode: mode?,
+        rhythm: rhythm?,
+        score: score?,
+        rr_ms: rr_ms?,
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct PacemakerProfile {
+    hr: i32,
+    rr_ns: u64,
+    acc_ns: u64,
+    paced_bpm: i32,
+    mode: &'static str,
+    rhythm: &'static str,
+    score: i32,
+    run: RhythmRun,
+    sensor_failed: bool,
+    failsafe: bool,
+    alarm: bool,
+    slow_ticks: u32,
+}
+
+impl Default for PacemakerProfile {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PacemakerProfile {
+    pub fn new() -> Self {
+        Self {
+            hr: bpm_from_rr(REST_RR_NS),
+            rr_ns: REST_RR_NS,
+            acc_ns: 0,
+            paced_bpm: bpm_from_rr(REST_RR_NS),
+            mode: "AAI",
+            rhythm: "sinus",
+            score: 0,
+            run: RhythmRun::Rest,
+            sensor_failed: false,
+            failsafe: false,
+            alarm: false,
+            slow_ticks: 0,
+        }
+    }
+
+    fn start_arrhythmia(&mut self) {
+        if self.failsafe || self.sensor_failed || self.run != RhythmRun::Rest {
+            return;
+        }
+        self.run = RhythmRun::Tachy { left: TACHY_BEATS };
+        self.rr_ns = TACHY_RR_NS;
+        self.acc_ns = 0;
+        self.rhythm = "tachy";
+        self.score = 70;
+    }
+
+    fn on_beat(&mut self) {
+        self.hr = bpm_from_rr(self.rr_ns);
+        match self.run {
+            RhythmRun::Tachy { left } => {
+                self.rhythm = "tachy";
+                self.score = 70;
+                if left <= 1 {
+                    self.run = RhythmRun::Pause;
+                    self.acc_ns = 0;
+                    self.rhythm = "pause";
+                    self.score = 90;
+                } else {
+                    self.run = RhythmRun::Tachy { left: left - 1 };
+                }
+            }
+            RhythmRun::Rest => {
+                self.rhythm = if self.hr > 100 {
+                    "tachy"
+                } else if self.hr < PACE_MIN_BPM {
+                    "brady"
+                } else {
+                    "sinus"
+                };
+                self.score = if self.rhythm == "sinus" { 0 } else { 40 };
+            }
+            RhythmRun::Pause => {}
+        }
+    }
+}
+
+fn bpm_from_rr(rr_ns: u64) -> i32 {
+    if rr_ns == 0 {
+        return 0;
+    }
+    (60_000_000_000 / rr_ns) as i32
+}
+
+impl DeviceProfile for PacemakerProfile {
+    fn id(&self) -> ProfileId {
+        ProfileId::Pacemaker
+    }
+
+    fn on_fast(&mut self, fault: FaultKind, dt_ns: u64) -> Anomaly {
+        if fault == FaultKind::Sensor {
+            self.sensor_failed = true;
+        }
+        if fault == FaultKind::Arrhythmia {
+            self.start_arrhythmia();
+        }
+        if self.sensor_failed {
+            return Anomaly::SensorInvalid;
+        }
+        self.acc_ns = self.acc_ns.saturating_add(dt_ns);
+        if self.run == RhythmRun::Pause {
+            self.rhythm = "pause";
+            self.score = 90;
+            if self.acc_ns >= PAUSE_NS {
+                self.hr = 0;
+                self.score = 100;
+                return Anomaly::Critical;
+            }
+            return Anomaly::None;
+        }
+        if self.acc_ns >= self.rr_ns {
+            self.acc_ns -= self.rr_ns;
+            self.on_beat();
+        }
+        if self.run == RhythmRun::Rest
+            && !(PACE_HARD_MIN_BPM..=PACE_HARD_MAX_BPM).contains(&self.hr)
+        {
+            return Anomaly::Critical;
+        }
+        Anomaly::None
+    }
+
+    fn on_slow(&mut self) {
+        self.slow_ticks = self.slow_ticks.saturating_add(1);
+    }
+
+    fn enter_failsafe(&mut self) {
+        self.alarm = true;
+        self.failsafe = true;
+        self.paced_bpm = PACE_SAFE_BPM;
+        self.mode = "VVI";
+    }
+
+    fn exit_failsafe(&mut self) {
+        self.alarm = false;
+        self.failsafe = false;
+        self.sensor_failed = false;
+        self.run = RhythmRun::Rest;
+        self.rr_ns = REST_RR_NS;
+        self.acc_ns = 0;
+        self.hr = bpm_from_rr(REST_RR_NS);
+        self.paced_bpm = self.hr;
+        self.mode = "AAI";
+        self.rhythm = "sinus";
+        self.score = 0;
+    }
+
+    fn set_setpoint(&mut self, value_x100: i32) -> bool {
+        if self.failsafe || value_x100 < 0 {
+            return false;
+        }
+        let bpm = value_x100 / 100;
+        if !(PACE_MIN_BPM..=PACE_MAX_BPM).contains(&bpm) {
+            return false;
+        }
+        self.paced_bpm = bpm;
+        true
+    }
+
+    fn fill_sample(&self, sample: &mut SampleBlob) {
+        *sample = SampleBlob::zero();
+        sample.kind = ProfileId::Pacemaker as u32;
+        sample.hr_bpm = self.hr;
+    }
+
+    fn alarm(&self) -> bool {
+        self.alarm
+    }
+
+    fn sample_valid(&self) -> bool {
+        !self.alarm && !self.sensor_failed
+    }
+
+    fn live_suffix(&self) -> String {
+        format!(
+            "paced={} mode={} rhythm={} score={} rr_ms={}",
+            self.paced_bpm,
+            self.mode,
+            self.rhythm,
+            self.score,
+            self.rr_ns / 1_000_000
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +611,79 @@ mod tests {
         profile.fill_sample(&mut sample);
         assert_eq!(sample.occlusion, 0);
         assert_eq!(sample.command_ml_h_x100, 2_500);
+        assert_eq!(
+            profile.on_fast(FaultKind::None, FAST_PERIOD_NS),
+            Anomaly::None
+        );
+    }
+
+    fn until_pause(profile: &mut PacemakerProfile) -> Anomaly {
+        let mut anomaly = profile.on_fast(FaultKind::Arrhythmia, FAST_PERIOD_NS);
+        for _ in 0..200 {
+            if anomaly == Anomaly::Critical {
+                return anomaly;
+            }
+            anomaly = profile.on_fast(FaultKind::None, FAST_PERIOD_NS);
+        }
+        anomaly
+    }
+
+    #[test]
+    fn pacemaker_resting_rhythm_stays_in_band() {
+        let mut profile = PacemakerProfile::new();
+        for _ in 0..100 {
+            assert_eq!(
+                profile.on_fast(FaultKind::None, FAST_PERIOD_NS),
+                Anomaly::None
+            );
+        }
+        let mut sample = SampleBlob::zero();
+        profile.fill_sample(&mut sample);
+        assert_eq!(sample.hr_bpm, 70);
+        let line = profile.live_suffix();
+        assert!(line.contains("paced=70"));
+        assert!(line.contains("mode=AAI"));
+        assert!(line.contains("rhythm=sinus"));
+        let parsed = parse_pace_line(&line).unwrap();
+        assert_eq!(parsed.rr_ms, 857);
+        assert_eq!(parsed.score, 0);
+    }
+
+    #[test]
+    fn setpoint_outside_the_band_keeps_the_last_accepted_rate() {
+        let mut profile = PacemakerProfile::new();
+        assert!(profile.set_setpoint(9_000));
+        assert!(profile.live_suffix().contains("paced=90"));
+        assert!(!profile.set_setpoint(13_000));
+        assert!(!profile.set_setpoint(4_000));
+        assert!(profile.live_suffix().contains("paced=90"));
+        assert_eq!(
+            profile.on_fast(FaultKind::None, FAST_PERIOD_NS),
+            Anomaly::None
+        );
+        assert!(profile.live_suffix().contains("paced=90"));
+    }
+
+    #[test]
+    fn arrhythmia_pause_latches_and_failsafe_holds_backup_rate() {
+        let mut profile = PacemakerProfile::new();
+        assert!(profile.set_setpoint(9_000));
+        assert_eq!(until_pause(&mut profile), Anomaly::Critical);
+        assert!(profile.live_suffix().contains("rhythm=pause"));
+        profile.enter_failsafe();
+        assert!(profile.live_suffix().contains("paced=60"));
+        assert!(profile.live_suffix().contains("mode=VVI"));
+        assert!(!profile.set_setpoint(9_000));
+        assert_eq!(
+            profile.on_fast(FaultKind::None, FAST_PERIOD_NS),
+            Anomaly::Critical
+        );
+        profile.enter_failsafe();
+        assert!(profile.live_suffix().contains("paced=60"));
+        assert!(profile.live_suffix().contains("mode=VVI"));
+        profile.exit_failsafe();
+        assert!(profile.live_suffix().contains("paced=70"));
+        assert!(profile.live_suffix().contains("mode=AAI"));
         assert_eq!(
             profile.on_fast(FaultKind::None, FAST_PERIOD_NS),
             Anomaly::None

@@ -1,4 +1,5 @@
 mod app;
+mod insignia;
 mod platform;
 
 pub use app::{ctl_main, karated_main};

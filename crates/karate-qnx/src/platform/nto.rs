@@ -1,24 +1,29 @@
 use std::ffi::c_char;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use karate_core::{
-    Command, DeviceProfile, Engine, FaultKind, InfusionProfile, MetricsBlob, ProfileId, RunState,
-    SharedSnap, VitalsProfile, DCMD_GET_METRICS, DCMD_INJECT_FAULT, DCMD_RESET, DCMD_SET_SETPOINT,
-    FAST_PERIOD_NS, SLOW_PERIOD_NS,
+    Command, DeviceProfile, Engine, FaultKind, InfusionProfile, MetricsBlob, PacemakerProfile,
+    ProfileId, RunState, SharedSnap, VitalsProfile, DCMD_GET_INSIGHT, DCMD_GET_METRICS,
+    DCMD_INJECT_FAULT, DCMD_RESET, DCMD_SET_SETPOINT, FAST_PERIOD_NS, INSIGHT_CAP, SLOW_PERIOD_NS,
 };
+
+use crate::insignia::{Insignia, SuggestionSlot};
 
 use super::{run_cycle, DEMO_FAULT_CYCLE};
 use crate::app::{Opts, CTL_USAGE};
 
 const PRIO_ALERT: i32 = 50;
 const PRIO_RT: i32 = 40;
+const PRIO_INSIGHT: i32 = 20;
 const PRIO_RESMGR: i32 = 15;
 const PRIO_LOAD: i32 = 10;
 const PULSE_FAST: i32 = 1;
 const PULSE_SLOW: i32 = 2;
 const PULSE_ALERT: i32 = 3;
+const PULSE_INSIGHT: i32 = 4;
 const CMD_SETPOINT: i32 = 1;
 const CMD_FAULT: i32 = 2;
 const CMD_RESET: i32 = 3;
@@ -36,6 +41,7 @@ extern "C" {
     fn karate_snap_store(bytes: *const u8, n: usize);
     fn karate_snap_load(bytes: *mut u8, n: usize);
     fn karate_take_command(kind: *mut i32, value: *mut i32) -> i32;
+    fn karate_insight_store(bytes: *const u8, n: usize);
     fn karate_resmgr_ready() -> i32;
     fn karate_resmgr_run(path: *const c_char, priority: i32) -> i32;
     fn karate_client_open(path: *const c_char) -> i32;
@@ -124,14 +130,93 @@ pub fn serve(opts: Opts) -> ExitCode {
         return ExitCode::from(1);
     }
     match opts.profile {
-        ProfileId::Vitals => serve_engine(Engine::new(VitalsProfile::new(), cycles_per_sec), &opts),
-        ProfileId::Infusion => {
-            serve_engine(Engine::new(InfusionProfile::new(), cycles_per_sec), &opts)
+        ProfileId::Vitals => serve_engine(
+            Engine::new(VitalsProfile::new(), cycles_per_sec),
+            &opts,
+            None,
+        ),
+        ProfileId::Infusion => serve_engine(
+            Engine::new(InfusionProfile::new(), cycles_per_sec),
+            &opts,
+            None,
+        ),
+        ProfileId::Pacemaker => {
+            let engine = Engine::new(PacemakerProfile::new(), cycles_per_sec);
+            let pace = spawn_insight();
+            serve_engine(engine, &opts, pace)
         }
     }
 }
 
-fn serve_engine<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode {
+struct PaceQnx {
+    coid: i32,
+    slot: Arc<SuggestionSlot>,
+}
+
+fn spawn_insight() -> Option<PaceQnx> {
+    let slot = Arc::new(SuggestionSlot::new());
+    let insignia = Insignia::open("pacemaker-graph");
+    let chid = unsafe { karate_channel_create() };
+    if chid < 0 {
+        eprintln!("insight channel failed: {}", errno());
+        return None;
+    }
+    let coid = unsafe { karate_connect(chid) };
+    if coid < 0 {
+        eprintln!("insight connect failed: {}", errno());
+        return None;
+    }
+    let slot_for_thread = Arc::clone(&slot);
+    thread::spawn(move || insight_loop(chid, insignia, slot_for_thread));
+    Some(PaceQnx { coid, slot })
+}
+
+fn insight_loop(chid: i32, mut insignia: Insignia, slot: Arc<SuggestionSlot>) {
+    if unsafe { karate_set_priority(PRIO_INSIGHT) } < 0 {
+        eprintln!("insight SchedSet failed: {}", errno());
+        return;
+    }
+    loop {
+        let (code, tick) = match recv(chid) {
+            Ok(pulse) => pulse,
+            Err(_) => return,
+        };
+        if code != PULSE_INSIGHT {
+            continue;
+        }
+        let snap = load_snap();
+        let tick = u64::from(u32::try_from(tick).unwrap_or(0));
+        let advice = insignia.observe(&snap, tick);
+        if let Some(bpm) = advice.suggestion {
+            slot.post(bpm, tick);
+        }
+        let bytes = advice.line.as_bytes();
+        unsafe { karate_insight_store(bytes.as_ptr(), bytes.len()) };
+    }
+}
+
+fn apply_insight<P: DeviceProfile>(engine: &mut Engine<P>, pace: &PaceQnx, tick: u64) {
+    let Some(bpm) = pace.slot.take_if_fresh(tick) else {
+        return;
+    };
+    if engine.state() == RunState::Failsafe {
+        return;
+    }
+    engine.post(Command::Setpoint(bpm.saturating_mul(100)));
+}
+
+fn pulse_insight(pace: &PaceQnx, tick: u64) {
+    let value = i32::try_from(tick).unwrap_or(i32::MAX);
+    if unsafe { MsgSendPulse(pace.coid, PRIO_INSIGHT, PULSE_INSIGHT, value) } < 0 {
+        eprintln!("insight pulse failed: {}", errno());
+    }
+}
+
+fn serve_engine<P: DeviceProfile>(
+    mut engine: Engine<P>,
+    opts: &Opts,
+    pace: Option<PaceQnx>,
+) -> ExitCode {
     if must("priority-inheriting mutex", unsafe {
         karate_runtime_init()
     })
@@ -157,13 +242,17 @@ fn serve_engine<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCod
     }
 
     let budget = engine.budget();
+    let insight_prio = if pace.is_some() { PRIO_INSIGHT } else { 0 };
     eprintln!(
-        "karated profile={} cycles_per_sec={cycles_per_sec} warn_cycles={} miss_cycles={} prio rt={PRIO_RT} alert={PRIO_ALERT} resmgr={PRIO_RESMGR}",
+        "karated profile={} cycles_per_sec={cycles_per_sec} warn_cycles={} miss_cycles={} prio rt={PRIO_RT} alert={PRIO_ALERT} insight={insight_prio} resmgr={PRIO_RESMGR}",
         opts.profile.as_str(),
         budget.warn_cycles,
         budget.miss_cycles
     );
     store_snap(&engine.on_slow());
+    if let Some(pace) = &pace {
+        pulse_insight(pace, 0);
+    }
 
     thread::spawn(move || alert_loop(alert_chid));
     thread::spawn(|| {
@@ -208,6 +297,7 @@ fn serve_engine<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCod
     }
 
     let mut index = 0u64;
+    let mut insight_tick = 0u64;
     let mut cycles = clock_cycles;
     loop {
         let (code, _) = match recv(rt_chid) {
@@ -220,6 +310,9 @@ fn serve_engine<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCod
                     engine.arm_fault(fault);
                     eprintln!("injecting demo fault at cycle {index}");
                 }
+            }
+            if let Some(pace) = &pace {
+                apply_insight(&mut engine, pace, insight_tick);
             }
             if let Some(command) = take_command() {
                 engine.post(command);
@@ -236,6 +329,10 @@ fn serve_engine<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCod
             index = index.saturating_add(1);
         } else if code == PULSE_SLOW {
             store_snap(&engine.on_slow());
+            insight_tick = insight_tick.saturating_add(1);
+            if let Some(pace) = &pace {
+                pulse_insight(pace, insight_tick);
+            }
         }
     }
 }
@@ -292,6 +389,7 @@ pub fn ctl() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("status") => cmd_status(),
+        Some("insight") => cmd_insight(),
         Some("fault") => cmd_fault(args.next()),
         Some("reset") => cmd_reset(),
         Some("setpoint") => cmd_setpoint(args.next()),
@@ -344,9 +442,28 @@ fn cmd_status() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn cmd_insight() -> ExitCode {
+    let dev = match DeviceFd::open() {
+        Ok(dev) => dev,
+        Err(code) => return code,
+    };
+    let mut buf = [0u8; INSIGHT_CAP];
+    let rc = unsafe { karate_client_call(dev.0, DCMD_GET_INSIGHT, buf.as_mut_ptr(), buf.len()) };
+    if rc != 0 {
+        eprintln!("GET_INSIGHT failed: {rc}");
+        return ExitCode::from(1);
+    }
+    let end = buf.iter().position(|byte| *byte == 0).unwrap_or(buf.len());
+    print!("{}", String::from_utf8_lossy(&buf[..end]));
+    if end == 0 || buf[end - 1] != b'\n' {
+        println!();
+    }
+    ExitCode::SUCCESS
+}
+
 fn cmd_fault(name: Option<String>) -> ExitCode {
     let Some(name) = name else {
-        eprintln!("fault needs stall, sensor, or occlusion");
+        eprintln!("fault needs stall, sensor, occlusion, or arrhythmia");
         return ExitCode::from(2);
     };
     let Some(kind) = FaultKind::parse(&name) else {

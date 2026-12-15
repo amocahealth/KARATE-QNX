@@ -13,6 +13,21 @@ Implement the trait in `crates/karate-core/src/profile.rs`:
 
 Then add the variant to `ProfileId`, the `Engine` construction in `crates/karate-qnx/src/platform/host.rs` and `nto.rs`, and a unit test that a critical return latches Failsafe and that `enter_failsafe` holds the safe command across a later healthy `on_fast`.
 
+## Pacemaker
+
+`PacemakerProfile` is the third profile. It simulates an ECG from a fixed resting interval (about 70 bpm) and paces in AAI. `hr_bpm` in the sample is the sensed rate. Paced rate, mode, rhythm, score, and RR stay in the status line so the 560-byte snapshot does not change.
+
+Suggestions outside 50..120 bpm are refused and the last accepted rate stands. `fault arrhythmia` runs two 300 ms intervals and then a 300 ms pause. The pause returns `Anomaly::Critical` on the control thread. Failsafe forces VVI at 60 bpm. A later `on_fast` or setpoint cannot raise that rate. Reset clears the run and restores AAI at 70 bpm.
+
+Insignia, in `crates/karate-qnx/src/insignia.rs`, is not part of the profile. It classifies the latest sample against the last eight Relate events and posts one rate:
+
+- sinus at rest: `max(sensed, 60)`
+- sinus with the activity phase (slow ticks 2 and 3 of every four): sensed + 20, clamped to 50..120
+- brady: 60
+- tachy or irregular: keep the current paced rate
+
+Confidence is 80 when the last three stored classes agree, otherwise 40. Below 40, or while Failsafe is latched, nothing is posted. The graph still records the event, the decision (`accepted=0`), and the therapy. Host runs use `:memory:`. QNX opens the directory `pacemaker-graph` (JSON snapshot; the crate is built without the Parquet feature). If Relate fails to open, pacing continues on the compiled-in limits.
+
 The blobs in `include/karate_devctl.h` are shared. Prefer putting new numbers in the existing sample fields only when they already mean that quantity. A ventilator that needs extra channels should extend `SampleBlob` and the C struct in one change, then update the size asserts (`KARATE_SAMPLE_BYTES`, `KARATE_SHARED_BYTES`, and the `offset_of` checks). Do not append a field without updating both layouts.
 
 ## What the three unimplemented classes would add
@@ -32,5 +47,6 @@ These are the profile bodies only. None of them is shipped.
 | `stall` | Control thread spins past the 2 ms budget | Miss count increments, Failsafe latches |
 | `sensor` | Profile returns `SensorInvalid` | Failsafe, sample marked invalid |
 | `occlusion` | Infusion profile only | Command 0 ml/h, pressure 300 mmHg, Failsafe |
+| `arrhythmia` | Pacemaker profile only | Short run, then a pause, VVI at 60 bpm, Failsafe |
 
 `stall` is the one that proves the clock. `sensor` and `occlusion` prove that a profile anomaly uses the same latch.

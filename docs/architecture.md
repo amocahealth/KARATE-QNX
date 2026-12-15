@@ -25,6 +25,7 @@ priority 40 thread ---- ClockCycles() around the profile step
 | Control | 40, `SCHED_FIFO`, fixed-priority channel | Fast and slow timer pulses | Reply to clients |
 | Alert | 50, own channel | One pulse when the state changes | Call into the resource manager |
 | Resource manager | 15 | `dispatch_block` | Run the control law |
+| Insignia | 20, own channel | One pulse on the slow tick, and once at startup | Run during the measured fast cycle, or hold the snapshot mutex across Cypher |
 | Load in the demo | 10 | Busy loop for a few seconds | Share the control channel |
 
 The control channel is created with `_NTO_CHF_FIXED_PRIORITY`, so a client cannot raise the control thread. Timer pulses still wake it. Its priority comes from `SchedSet`.
@@ -32,6 +33,10 @@ The control channel is created with `_NTO_CHF_FIXED_PRIORITY`, so a client canno
 The alert thread is higher than the control thread and blocks in `MsgReceivePulse`. The control thread notifies it with `MsgSendPulse` and does not wait for that thread to finish. On each change the alert thread copies the snapshot, which takes the same mutex for one struct copy, then prints the new state.
 
 Clients only talk to the resource manager. The snapshot mutex is created with `PTHREAD_PRIO_INHERIT`. If the priority-15 thread holds it while the control thread needs it, QNX raises the resource-manager thread until it drops the lock. The critical section is that copy, plus the one-slot command mailbox (`setpoint`, `fault`, `reset`). The control thread applies the mailbox on the next fast pulse, which is at most one 10 ms period later.
+
+The pacemaker profile adds an Insignia thread at priority 20. It wakes on its own channel. The control thread sends that pulse after the slow snapshot is stored, and once at startup. Insignia copies the snapshot, drops the mutex, then runs Cypher against an embedded Relate database. A suggestion is one atomic paced rate. The control thread reads it before `ClockCycles()` starts, and only if the latch is not Failsafe. A suggestion older than two slow ticks is dropped. Hard limits (50..120 bpm, backup 60) live in the profile from startup. The graph records the same limits; the fast cycle does not query them.
+
+`GET_INSIGHT` copies a 256-byte line from a buffer beside the snapshot. The resource manager does not open Relate.
 
 ## Deadlines
 

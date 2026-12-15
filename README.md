@@ -13,7 +13,8 @@ KARATE-QNX is the timing, monitoring, and failsafe substrate those devices share
 - Latched state machine: Normal, then Warning, then Failsafe until an operator reset
 - Priority-inheriting snapshot lock, a priority-40 control thread, and a priority-50 alert thread woken by a pulse
 - Resource manager at `/dev/karate` with `read` and `devctl`
-- Two profiles on that same core: a vital-signs supervisor and an infusion supervisor
+- Three profiles on that same core: a vital-signs supervisor, an infusion supervisor, and a simulated pacemaker
+- For the pacemaker, a lower-priority Insignia advisor reads a Relate graph and posts a pacing suggestion. The fast cycle never runs Cypher. Failsafe ignores the suggestion and paces at 60 bpm
 
 ## Layout
 
@@ -28,6 +29,8 @@ KARATE-QNX is the timing, monitoring, and failsafe substrate those devices share
 cargo test --workspace
 cargo run -p karate-qnx --bin karated -- --profile vitals
 cargo run -p karate-qnx --bin karated -- --profile infusion --demo-fault occlusion
+cargo run -p karate-qnx --bin karated -- --profile pacemaker
+cargo run -p karate-qnx --bin karated -- --profile pacemaker --demo-fault arrhythmia
 cargo run -p karate-qnx --bin karated -- --profile infusion --console
 cargo run -p karate-qnx --bin karated -- --profile infusion --ui
 ```
@@ -41,6 +44,8 @@ fault occlusion
 reset
 quit
 ```
+
+The pacemaker run prints a status line (`paced`, `mode`, `rhythm`) and a Relate insight line (`rhythm`, `suggested`, `accepted`, `events`). Resting suggestions stay near 70 bpm. After a few slow steps the advisor asks for 90 bpm. `--demo-fault arrhythmia` latches Failsafe at 60 bpm in VVI and the insight line shows `accepted=0`. The host graph is in memory and disappears when the process exits. On QNX the same advisor keeps a directory store named `pacemaker-graph`.
 
 The host binary does not create `/dev/karate`. `karate-ctl` does that only on QNX.
 

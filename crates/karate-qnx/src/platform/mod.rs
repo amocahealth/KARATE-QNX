@@ -55,6 +55,10 @@ pub fn expect_fault_outcome(
             state == karate_core::RunState::Failsafe
         }
         Some(FaultKind::Occlusion) => misses == 0 && state == karate_core::RunState::Normal,
+        Some(FaultKind::Arrhythmia) if profile == ProfileId::Pacemaker => {
+            state == karate_core::RunState::Failsafe
+        }
+        Some(FaultKind::Arrhythmia) => misses == 0 && state == karate_core::RunState::Normal,
         Some(FaultKind::None) => misses == 0 && state == karate_core::RunState::Normal,
     }
 }

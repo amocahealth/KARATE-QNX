@@ -11,6 +11,10 @@ pub const DCMD_GET_SAMPLE: u32 = 0x4B41_5203;
 pub const DCMD_SET_SETPOINT: u32 = 0x4B41_5204;
 pub const DCMD_INJECT_FAULT: u32 = 0x4B41_5205;
 pub const DCMD_RESET: u32 = 0x4B41_5206;
+pub const DCMD_GET_INSIGHT: u32 = 0x4B41_5207;
+
+/// Graph insight line copied beside the snapshot. Not part of `SharedSnap`.
+pub const INSIGHT_CAP: usize = 256;
 
 pub const SHARED_SNAP_BYTES: usize = 560;
 const LINE_CAP: usize = 384;
@@ -20,6 +24,7 @@ const LINE_CAP: usize = 384;
 pub enum ProfileId {
     Vitals = 1,
     Infusion = 2,
+    Pacemaker = 3,
 }
 
 impl ProfileId {
@@ -27,6 +32,7 @@ impl ProfileId {
         match name {
             "vitals" => Some(Self::Vitals),
             "infusion" => Some(Self::Infusion),
+            "pacemaker" => Some(Self::Pacemaker),
             _ => None,
         }
     }
@@ -35,6 +41,7 @@ impl ProfileId {
         match value {
             1 => Some(Self::Vitals),
             2 => Some(Self::Infusion),
+            3 => Some(Self::Pacemaker),
             _ => None,
         }
     }
@@ -43,6 +50,7 @@ impl ProfileId {
         match self {
             Self::Vitals => "vitals",
             Self::Infusion => "infusion",
+            Self::Pacemaker => "pacemaker",
         }
     }
 }
@@ -54,6 +62,7 @@ pub enum FaultKind {
     Stall = 1,
     Sensor = 2,
     Occlusion = 3,
+    Arrhythmia = 4,
 }
 
 impl FaultKind {
@@ -63,6 +72,7 @@ impl FaultKind {
             1 => Some(Self::Stall),
             2 => Some(Self::Sensor),
             3 => Some(Self::Occlusion),
+            4 => Some(Self::Arrhythmia),
             _ => None,
         }
     }
@@ -73,6 +83,7 @@ impl FaultKind {
             "stall" => Some(Self::Stall),
             "sensor" => Some(Self::Sensor),
             "occlusion" => Some(Self::Occlusion),
+            "arrhythmia" => Some(Self::Arrhythmia),
             _ => None,
         }
     }
@@ -292,6 +303,8 @@ mod tests {
             "0x4B415204",
             "0x4B415205",
             "0x4B415206",
+            "0x4B415207",
+            "KARATE_INSIGHT_CAP 256",
             "KARATE_STATUS_BYTES 56",
             "KARATE_METRICS_BYTES 72",
             "KARATE_SAMPLE_BYTES 44",

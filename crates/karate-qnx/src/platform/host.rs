@@ -6,9 +6,11 @@ use std::thread;
 use std::time::Duration;
 
 use karate_core::{
-    DeviceProfile, Engine, FaultKind, InfusionProfile, ProfileId, RunState, SharedSnap,
-    VitalsProfile,
+    DeviceProfile, Engine, FaultKind, InfusionProfile, PacemakerProfile, ProfileId, RunState,
+    SharedSnap, VitalsProfile,
 };
+
+use crate::insignia::PaceLink;
 
 use super::ui::{self, PanelView, PANEL_ADDR};
 use super::{exit_code, expect_fault_outcome, fault_cycle, run_cycle, HOST_CPS, HOST_STEP_CYCLES};
@@ -21,20 +23,29 @@ const UI_WARN_PACE: Duration = Duration::from_millis(200);
 
 pub fn simulate(opts: Opts) -> ExitCode {
     match opts.profile {
-        ProfileId::Vitals => dispatch(Engine::new(VitalsProfile::new(), HOST_CPS), &opts),
-        ProfileId::Infusion => dispatch(Engine::new(InfusionProfile::new(), HOST_CPS), &opts),
+        ProfileId::Vitals => dispatch(Engine::new(VitalsProfile::new(), HOST_CPS), &opts, None),
+        ProfileId::Infusion => dispatch(Engine::new(InfusionProfile::new(), HOST_CPS), &opts, None),
+        ProfileId::Pacemaker => dispatch(
+            Engine::new(PacemakerProfile::new(), HOST_CPS),
+            &opts,
+            Some(PaceLink::open(":memory:")),
+        ),
     }
 }
 
-fn dispatch<P: DeviceProfile>(engine: Engine<P>, opts: &Opts) -> ExitCode {
+fn dispatch<P: DeviceProfile>(engine: Engine<P>, opts: &Opts, pace: Option<PaceLink>) -> ExitCode {
     if opts.console || opts.ui {
-        run_session(engine, opts)
+        run_session(engine, opts, pace)
     } else {
-        run(engine, opts)
+        run(engine, opts, pace)
     }
 }
 
-fn run<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode {
+fn run<P: DeviceProfile>(
+    mut engine: Engine<P>,
+    opts: &Opts,
+    mut pace: Option<PaceLink>,
+) -> ExitCode {
     eprintln!(
         "karated host simulator (not QNX). profile={} cycles={}",
         opts.profile.as_str(),
@@ -55,16 +66,32 @@ fn run<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode {
     for index in 0..opts.cycles {
         if index % 100 == 0 {
             engine.on_slow();
+            if let Some(pace) = pace.as_mut() {
+                pace.observe_snap(&engine.snapshot());
+            }
         }
         if opts.demo_fault.is_some() && index == fault_at {
             engine.arm_fault(opts.demo_fault.unwrap_or(FaultKind::None));
             eprintln!("injecting {} at cycle {index}", fault_name(opts.demo_fault));
         }
+        if let Some(pace) = pace.as_ref() {
+            pace.apply(&mut engine);
+        }
         let snap = run_cycle(&mut engine, &mut clock);
         if index % 100 == 99 || index + 1 == opts.cycles {
             let mut stdout = io::stdout().lock();
             let _ = stdout.write_all(snap.line_str().as_bytes());
+            if index + 1 != opts.cycles {
+                if let Some(pace) = pace.as_ref() {
+                    let _ = stdout.write_all(pace.insight.as_bytes());
+                }
+            }
         }
+    }
+    if let Some(pace) = pace.as_mut() {
+        pace.observe_snap(&engine.snapshot());
+        let mut stdout = io::stdout().lock();
+        let _ = stdout.write_all(pace.insight.as_bytes());
     }
     let ok = expect_fault_outcome(
         opts.profile,
@@ -82,7 +109,11 @@ fn run<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode {
     exit_code(ok)
 }
 
-fn run_session<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode {
+fn run_session<P: DeviceProfile>(
+    mut engine: Engine<P>,
+    opts: &Opts,
+    mut pace: Option<PaceLink>,
+) -> ExitCode {
     if opts.ui {
         eprintln!(
             "karated host panel (not QNX). profile={}",
@@ -95,7 +126,7 @@ fn run_session<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode
             opts.profile.as_str()
         );
         eprintln!(
-            "commands: status, fault warn|stall|sensor|occlusion, setpoint <value>, reset, quit"
+            "commands: status, insight, fault warn|stall|sensor|occlusion|arrhythmia, setpoint <value>, reset, quit"
         );
     }
     let (tx, rx) = mpsc::channel();
@@ -112,6 +143,9 @@ fn run_session<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode
         spawn_stdin(tx);
     }
     let mut snap = engine.on_slow();
+    if let Some(pace) = pace.as_mut() {
+        pace.observe_snap(&snap);
+    }
     publish(&live, &engine, snap);
     if opts.console {
         write_snap(&snap);
@@ -125,12 +159,22 @@ fn run_session<P: DeviceProfile>(mut engine: Engine<P>, opts: &Opts) -> ExitCode
     let mut index = 0u64;
     let mut last_state = engine.state();
     loop {
-        if take_commands(&rx, &mut engine, &snap) {
+        let insight = pace
+            .as_ref()
+            .map(|pace| pace.insight.clone())
+            .unwrap_or_default();
+        if take_commands(&rx, &mut engine, &snap, &insight) {
             return ExitCode::SUCCESS;
         }
         if index > 0 && index % 100 == 0 {
             snap = engine.on_slow();
+            if let Some(pace) = pace.as_mut() {
+                pace.observe_snap(&snap);
+            }
             publish(&live, &engine, snap);
+        }
+        if let Some(pace) = pace.as_ref() {
+            pace.apply(&mut engine);
         }
         snap = run_cycle(&mut engine, &mut clock);
         publish(&live, &engine, snap);
@@ -185,11 +229,21 @@ fn take_commands<P: DeviceProfile>(
     commands: &mpsc::Receiver<ConsoleAction>,
     engine: &mut Engine<P>,
     snap: &SharedSnap,
+    insight: &str,
 ) -> bool {
     loop {
         match commands.try_recv() {
             Ok(ConsoleAction::Quit) => return true,
             Ok(ConsoleAction::Status) => write_snap(snap),
+            Ok(ConsoleAction::Insight) => {
+                let mut stdout = io::stdout().lock();
+                if insight.is_empty() {
+                    let _ = stdout.write_all(b"insight unavailable\n");
+                } else {
+                    let _ = stdout.write_all(insight.as_bytes());
+                }
+                let _ = stdout.flush();
+            }
             Ok(ConsoleAction::Post(command)) => engine.post(command),
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => return true,
@@ -208,6 +262,7 @@ fn fault_name(fault: Option<FaultKind>) -> &'static str {
         Some(FaultKind::Stall) => "stall",
         Some(FaultKind::Sensor) => "sensor",
         Some(FaultKind::Occlusion) => "occlusion",
+        Some(FaultKind::Arrhythmia) => "arrhythmia",
         Some(FaultKind::None) | None => "none",
     }
 }
@@ -303,13 +358,13 @@ mod tests {
         tx.send(ConsoleAction::Post(Command::Fault(FaultKind::Occlusion)))
             .unwrap();
         let snap = engine.snapshot();
-        assert!(!take_commands(&rx, &mut engine, &snap));
+        assert!(!take_commands(&rx, &mut engine, &snap, ""));
         let mut clock = clock(HOST_STEP_CYCLES);
         let snap = run_cycle(&mut engine, &mut clock);
         assert_eq!(engine.state(), RunState::Failsafe);
         assert_eq!(snap.sample.command_ml_h_x100, 0);
         tx.send(ConsoleAction::Quit).unwrap();
-        assert!(take_commands(&rx, &mut engine, &snap));
+        assert!(take_commands(&rx, &mut engine, &snap, ""));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 #
 #   KARATE_BIN=/tmp sh demo.sh vitals
 #   KARATE_BIN=/tmp sh demo.sh infusion
+#   KARATE_BIN=/tmp sh demo.sh pacemaker
 set -eu
 
 PROFILE=${1:-vitals}
@@ -80,6 +81,41 @@ case "$line" in
         exit 1
         ;;
 esac
+
+if [ "$PROFILE" = "pacemaker" ]; then
+    echo "== insight =="
+    "$BIN/karate-ctl" insight || true
+
+    echo "== arrhythmia =="
+    "$BIN/karate-ctl" fault arrhythmia
+    sleep 2
+    line=$(cat /dev/karate)
+    echo "$line"
+    "$BIN/karate-ctl" insight || true
+    case "$line" in
+        *state=Failsafe*mode=VVI*) ;;
+        *)
+            echo "expected Failsafe VVI after arrhythmia" >&2
+            cat /tmp/karate-rt.log >&2 || true
+            kill "$pid" 2>/dev/null || true
+            exit 1
+            ;;
+    esac
+
+    echo "== reset after arrhythmia =="
+    "$BIN/karate-ctl" reset
+    sleep 1
+    line=$(cat /dev/karate)
+    echo "$line"
+    case "$line" in
+        *state=Normal*mode=AAI*) ;;
+        *)
+            echo "expected Normal AAI after reset" >&2
+            kill "$pid" 2>/dev/null || true
+            exit 1
+            ;;
+    esac
+fi
 
 echo "== alert log =="
 grep "karate alert" /tmp/karate-rt.log || true

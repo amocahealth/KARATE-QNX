@@ -192,7 +192,7 @@ fn stimulus_from(class: TimingClass, anomaly: Anomaly) -> Stimulus {
 mod tests {
     use super::*;
     use crate::model::Command;
-    use crate::profile::{InfusionProfile, VitalsProfile};
+    use crate::profile::{InfusionProfile, PacemakerProfile, VitalsProfile};
 
     fn vitals() -> Engine<VitalsProfile> {
         Engine::new(VitalsProfile::new(), 1_000_000_000)
@@ -287,5 +287,30 @@ mod tests {
         let snap = engine.step(engine.budget().warn_cycles + 1);
         assert_eq!(snap.status.state, RunState::Failsafe as u32);
         assert_eq!(snap.status.misses, 0);
+    }
+
+    #[test]
+    fn pacemaker_pause_latches_failsafe_and_ignores_a_later_setpoint() {
+        let mut engine = Engine::new(PacemakerProfile::new(), 1_000_000_000);
+        engine.post(Command::Fault(FaultKind::Arrhythmia));
+        let mut snap = engine.step(500);
+        for _ in 0..120 {
+            if snap.status.state == RunState::Failsafe as u32 {
+                break;
+            }
+            snap = engine.step(500);
+        }
+        assert_eq!(snap.status.state, RunState::Failsafe as u32);
+        assert!(snap.line_str().contains("paced=60"));
+        assert!(snap.line_str().contains("mode=VVI"));
+        engine.post(Command::Setpoint(9_000));
+        let snap = engine.step(500);
+        assert_eq!(snap.status.state, RunState::Failsafe as u32);
+        assert!(snap.line_str().contains("paced=60"));
+        engine.post(Command::Reset);
+        let snap = engine.step(500);
+        assert_eq!(snap.status.state, RunState::Normal as u32);
+        assert!(snap.line_str().contains("paced=70"));
+        assert!(snap.line_str().contains("mode=AAI"));
     }
 }
