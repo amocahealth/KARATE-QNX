@@ -64,8 +64,12 @@ Deadline miss outranks a profile anomaly. A critical anomaly outranks a mere war
 
 - Vitals: HR, SpO2, NIBP on the fast cycle, temperature on the slow cycle. Sensor failure or HR outside 40..150 latches Failsafe, marks the sample invalid, and keeps the last in-range HR and SpO2 in the text line.
 - Infusion: 25.00 ml/h by default. Delivered volume accumulates in 0.01 ml steps. Occlusion forces pressure to 300 mmHg, the command to 0 ml/h, and Failsafe. Reset clears the occlusion and keeps the volume already delivered.
+- Pacemaker: sensed rate near 70 bpm, paced in AAI. Failsafe forces VVI at 60 bpm. The Relate advisor is outside this loop.
+- Ventilator: a 1 s breath. Overpressure latches Failsafe, opens the expiratory path, and holds the blower at 0.
+- Surgical supervisor: position tracks the setpoint and force stays at 2.00 N. A force limit or a frozen move latches Failsafe and publishes stop.
+- Portable monitor: the vitals rules, plus a battery reading on the slow cycle. A low battery does not latch.
 
-`docs/profiles.md` is the contract for a ventilator, a surgical supervisor, or a wearable monitor. Those are not implemented.
+`docs/profiles.md` is the contract for adding another device class.
 
 ## `/dev/karate`
 
@@ -75,7 +79,7 @@ Deadline miss outranks a profile anomaly. A critical anomaly outranks a mere war
 state=Normal profile=vitals cycles=100 misses=0 lat_us=12/40/80 alarm=0 valid=1 hr=72 spo2=98 nibp=120/80 temp_c=36.6 last_hr=72 last_spo2=98 slow=1
 ```
 
-`devctl` commands are the constants in `include/karate_devctl.h`. Payloads are the `repr(C)` blobs in `crates/karate-core/src/model.rs`. Both sides assert `status` 56 bytes, `metrics` 72, `sample` 44, and the shared snapshot 560 with `line_len` at offset 172.
+`devctl` commands are the constants in `include/karate_devctl.h`. Payloads are the `repr(C)` blobs in `crates/karate-core/src/model.rs`. Both sides assert `status` 56 bytes, `metrics` 72, `sample` 84, and the shared snapshot 600 with `line_len` at offset 212.
 
 | Command | Direction | Effect |
 | --- | --- | --- |

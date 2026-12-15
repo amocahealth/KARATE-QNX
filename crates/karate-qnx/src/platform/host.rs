@@ -6,8 +6,8 @@ use std::thread;
 use std::time::Duration;
 
 use karate_core::{
-    DeviceProfile, Engine, FaultKind, InfusionProfile, PacemakerProfile, ProfileId, RunState,
-    SharedSnap, VitalsProfile,
+    DeviceProfile, Engine, FaultKind, InfusionProfile, PacemakerProfile, PortableProfile,
+    ProfileId, RunState, SharedSnap, SurgicalProfile, VentilatorProfile, VitalsProfile,
 };
 
 use crate::insignia::PaceLink;
@@ -30,6 +30,11 @@ pub fn simulate(opts: Opts) -> ExitCode {
             &opts,
             Some(PaceLink::open(":memory:")),
         ),
+        ProfileId::Ventilator => {
+            dispatch(Engine::new(VentilatorProfile::new(), HOST_CPS), &opts, None)
+        }
+        ProfileId::Surgical => dispatch(Engine::new(SurgicalProfile::new(), HOST_CPS), &opts, None),
+        ProfileId::Portable => dispatch(Engine::new(PortableProfile::new(), HOST_CPS), &opts, None),
     }
 }
 
@@ -126,13 +131,14 @@ fn run_session<P: DeviceProfile>(
             opts.profile.as_str()
         );
         eprintln!(
-            "commands: status, insight, fault warn|stall|sensor|occlusion|arrhythmia, setpoint <value>, reset, quit"
+            "commands: status, insight, fault warn|stall|sensor|occlusion|arrhythmia|overpressure|force|motion, setpoint <value>, reset, quit"
         );
     }
     let (tx, rx) = mpsc::channel();
     let live = Arc::new(Mutex::new(PanelView {
         snap: SharedSnap::zero(),
         good_streak: 0,
+        insight: String::new(),
     }));
     if opts.ui {
         if let Err(err) = ui::start_panel(tx, Arc::clone(&live)) {
@@ -146,7 +152,7 @@ fn run_session<P: DeviceProfile>(
     if let Some(pace) = pace.as_mut() {
         pace.observe_snap(&snap);
     }
-    publish(&live, &engine, snap);
+    publish(&live, &engine, snap, &insight_text(&pace));
     if opts.console {
         write_snap(&snap);
     }
@@ -171,13 +177,13 @@ fn run_session<P: DeviceProfile>(
             if let Some(pace) = pace.as_mut() {
                 pace.observe_snap(&snap);
             }
-            publish(&live, &engine, snap);
+            publish(&live, &engine, snap, &insight_text(&pace));
         }
         if let Some(pace) = pace.as_ref() {
             pace.apply(&mut engine);
         }
         snap = run_cycle(&mut engine, &mut clock);
-        publish(&live, &engine, snap);
+        publish(&live, &engine, snap, &insight_text(&pace));
         index += 1;
         let state = engine.state();
         let changed = state != last_state;
@@ -218,10 +224,22 @@ fn spawn_stdin(tx: mpsc::Sender<ConsoleAction>) {
     });
 }
 
-fn publish<P: DeviceProfile>(live: &Mutex<PanelView>, engine: &Engine<P>, snap: SharedSnap) {
+fn insight_text(pace: &Option<PaceLink>) -> String {
+    pace.as_ref()
+        .map(|pace| pace.insight.clone())
+        .unwrap_or_default()
+}
+
+fn publish<P: DeviceProfile>(
+    live: &Mutex<PanelView>,
+    engine: &Engine<P>,
+    snap: SharedSnap,
+    insight: &str,
+) {
     let mut slot = live.lock().unwrap_or_else(|err| err.into_inner());
     slot.good_streak = engine.good_streak();
     slot.snap = snap;
+    slot.insight = insight.to_string();
 }
 
 /// Applies every command waiting on the channel. `true` means the operator quit.
@@ -263,6 +281,9 @@ fn fault_name(fault: Option<FaultKind>) -> &'static str {
         Some(FaultKind::Sensor) => "sensor",
         Some(FaultKind::Occlusion) => "occlusion",
         Some(FaultKind::Arrhythmia) => "arrhythmia",
+        Some(FaultKind::Overpressure) => "overpressure",
+        Some(FaultKind::Force) => "force",
+        Some(FaultKind::Motion) => "motion",
         Some(FaultKind::None) | None => "none",
     }
 }

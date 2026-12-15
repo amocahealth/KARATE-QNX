@@ -124,6 +124,7 @@
     <h1 id="state">—</h1>
     <p id="recovery" hidden></p>
     <p id="invalid" hidden>Sample invalid</p>
+    <p id="insight" hidden></p>
   </section>
   <main>
     <section id="readings" aria-live="polite"></section>
@@ -141,6 +142,22 @@
         <button type="button" id="occlusion" data-cmd="fault occlusion">
           Occlusion
           <small hidden>Infusion profile only</small>
+        </button>
+        <button type="button" id="arrhythmia" data-cmd="fault arrhythmia">
+          Arrhythmia
+          <small hidden>Pacemaker profile only</small>
+        </button>
+        <button type="button" id="overpressure" data-cmd="fault overpressure">
+          Overpressure
+          <small hidden>Ventilator profile only</small>
+        </button>
+        <button type="button" id="force" data-cmd="fault force">
+          Force limit
+          <small hidden>Surgical profile only</small>
+        </button>
+        <button type="button" id="motion" data-cmd="fault motion">
+          Motion stall
+          <small hidden>Surgical profile only</small>
         </button>
         <button type="button" id="reset" data-cmd="reset">Reset</button>
       </div>
@@ -174,32 +191,86 @@
       }
       document.querySelector("#invalid").hidden = snap.valid;
       document.querySelector("#reset").classList.toggle("primary", snap.state === "Failsafe");
-      const occlusion = document.querySelector("#occlusion");
-      const infusion = snap.profile === "infusion";
-      occlusion.disabled = !infusion;
-      occlusion.querySelector("small").hidden = infusion;
-      document.querySelector("#setpoint-label").textContent = infusion ? "Infusion rate" : "Heart rate";
+      const insight = document.querySelector("#insight");
+      insight.hidden = !snap.insight;
+      insight.textContent = snap.insight || "";
+      gate("#occlusion", snap.profile === "infusion");
+      gate("#arrhythmia", snap.profile === "pacemaker");
+      gate("#overpressure", snap.profile === "ventilator");
+      gate("#force", snap.profile === "surgical");
+      gate("#motion", snap.profile === "surgical");
+      const label = setpointLabel(snap.profile);
+      document.querySelector("#setpoint-label").textContent = label.name;
       if (document.activeElement !== setpoint) {
-        setpoint.placeholder = infusion ? "25 or 25.5" : "72";
+        setpoint.placeholder = label.placeholder;
       }
       document.querySelector("#misses").textContent = "misses " + snap.misses;
       document.querySelector("#latency").textContent =
         "latency µs " + snap.lat_min_us + " / " + snap.lat_avg_us + " / " + snap.lat_max_us;
-      const rows = infusion
-        ? [
-            ["Setpoint", snap.setpoint, "ml/h"],
-            ["Command", snap.command, "ml/h"],
-            ["Pressure", snap.pressure, "mmHg"],
-            ["Volume", snap.volume, "ml"],
-            ["Occlusion", snap.occlusion ? "Yes" : "No", ""]
-          ]
-        : [
-            ["Heart rate", snap.hr_bpm, "bpm"],
-            ["SpO2", snap.spo2_pct, "%"],
-            ["Pressure", snap.nibp_sys + "/" + snap.nibp_dia, "mmHg"],
-            ["Temperature", snap.temp_c, "°C"]
-          ];
-      readings.innerHTML = rows.map(function (row) { return card(row[0], row[1], row[2]); }).join("");
+      readings.innerHTML = cardsFor(snap).map(function (row) {
+        return card(row[0], row[1], row[2]);
+      }).join("");
+    }
+
+    function gate(selector, on) {
+      const button = document.querySelector(selector);
+      button.disabled = !on;
+      button.querySelector("small").hidden = on;
+    }
+
+    function setpointLabel(profile) {
+      if (profile === "infusion") return { name: "Infusion rate", placeholder: "25 or 25.5" };
+      if (profile === "ventilator") return { name: "Airway pressure", placeholder: "15 or 15.0" };
+      if (profile === "surgical") return { name: "Position", placeholder: "10 or 10.0" };
+      if (profile === "pacemaker") return { name: "Pacing rate", placeholder: "70" };
+      return { name: "Heart rate", placeholder: "72" };
+    }
+
+    function cardsFor(snap) {
+      if (snap.profile === "infusion") {
+        return [
+          ["Setpoint", snap.setpoint, "ml/h"],
+          ["Command", snap.command, "ml/h"],
+          ["Pressure", snap.pressure, "mmHg"],
+          ["Volume", snap.volume, "ml"],
+          ["Occlusion", snap.occlusion ? "Yes" : "No", ""]
+        ];
+      }
+      if (snap.profile === "pacemaker") {
+        return [
+          ["Heart rate", snap.hr_bpm, "bpm"],
+          ["Paced", snap.paced_bpm, "bpm"],
+          ["Mode", snap.mode || "—", ""],
+          ["Rhythm", snap.rhythm || "—", ""]
+        ];
+      }
+      if (snap.profile === "ventilator") {
+        return [
+          ["Pressure", snap.paw, "cmH2O"],
+          ["Tidal volume", snap.tidal, "ml"],
+          ["Blower", snap.blower_pct, "%"],
+          ["Expiratory", snap.expiratory_open ? "Open" : "Closed", ""]
+        ];
+      }
+      if (snap.profile === "surgical") {
+        return [
+          ["Position", snap.position, "mm"],
+          ["Force", snap.force, "N"],
+          ["Stop", snap.stop ? "Yes" : "No", ""],
+          ["Motion", snap.motion || "—", ""]
+        ];
+      }
+      const rows = [
+        ["Heart rate", snap.hr_bpm, "bpm"],
+        ["SpO2", snap.spo2_pct, "%"],
+        ["Pressure", snap.nibp_sys + "/" + snap.nibp_dia, "mmHg"],
+        ["Temperature", snap.temp_c, "°C"]
+      ];
+      if (snap.profile === "portable") {
+        rows.push(["Battery", snap.battery_pct, "%"]);
+        rows.push(["Power", snap.power || "—", ""]);
+      }
+      return rows;
     }
 
     async function tick() {

@@ -5,6 +5,8 @@
 #   KARATE_BIN=/tmp sh demo.sh vitals
 #   KARATE_BIN=/tmp sh demo.sh infusion
 #   KARATE_BIN=/tmp sh demo.sh pacemaker
+#   KARATE_BIN=/tmp sh demo.sh ventilator
+#   KARATE_BIN=/tmp sh demo.sh surgical
 set -eu
 
 PROFILE=${1:-vitals}
@@ -115,6 +117,42 @@ if [ "$PROFILE" = "pacemaker" ]; then
             exit 1
             ;;
     esac
+fi
+
+if [ "$PROFILE" = "ventilator" ]; then
+    echo "== overpressure =="
+    "$BIN/karate-ctl" fault overpressure
+    sleep 1
+    line=$(cat /dev/karate)
+    echo "$line"
+    case "$line" in
+        *state=Failsafe*blower=0*exp=1*) ;;
+        *)
+            echo "expected Failsafe with the blower off and the expiratory path open" >&2
+            kill "$pid" 2>/dev/null || true
+            exit 1
+            ;;
+    esac
+    "$BIN/karate-ctl" reset
+    sleep 1
+fi
+
+if [ "$PROFILE" = "surgical" ]; then
+    echo "== force limit =="
+    "$BIN/karate-ctl" fault force
+    sleep 1
+    line=$(cat /dev/karate)
+    echo "$line"
+    case "$line" in
+        *state=Failsafe*stop=1*) ;;
+        *)
+            echo "expected Failsafe with stop=1" >&2
+            kill "$pid" 2>/dev/null || true
+            exit 1
+            ;;
+    esac
+    "$BIN/karate-ctl" reset
+    sleep 1
 fi
 
 echo "== alert log =="

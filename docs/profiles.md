@@ -15,7 +15,7 @@ Then add the variant to `ProfileId`, the `Engine` construction in `crates/karate
 
 ## Pacemaker
 
-`PacemakerProfile` is the third profile. It simulates an ECG from a fixed resting interval (about 70 bpm) and paces in AAI. `hr_bpm` in the sample is the sensed rate. Paced rate, mode, rhythm, score, and RR stay in the status line so the 560-byte snapshot does not change.
+`PacemakerProfile` simulates an ECG from a fixed resting interval (about 70 bpm) and paces in AAI. `hr_bpm` in the sample is the sensed rate. `paced_bpm` is the paced rate. Mode, rhythm, score, and RR stay in the status line.
 
 Suggestions outside 50..120 bpm are refused and the last accepted rate stands. `fault arrhythmia` runs two 300 ms intervals and then a 300 ms pause. The pause returns `Anomaly::Critical` on the control thread. Failsafe forces VVI at 60 bpm. A later `on_fast` or setpoint cannot raise that rate. Reset clears the run and restores AAI at 70 bpm.
 
@@ -30,15 +30,17 @@ Confidence is 80 when the last three stored classes agree, otherwise 40. Below 4
 
 The blobs in `include/karate_devctl.h` are shared. Prefer putting new numbers in the existing sample fields only when they already mean that quantity. A ventilator that needs extra channels should extend `SampleBlob` and the C struct in one change, then update the size asserts (`KARATE_SAMPLE_BYTES`, `KARATE_SHARED_BYTES`, and the `offset_of` checks). Do not append a field without updating both layouts.
 
-## What the three unimplemented classes would add
+## Ventilator
 
-These are the profile bodies only. None of them is shipped.
+`VentilatorProfile` runs a 1 second breath on the fast cycle. Inspiration is the first third. Airway pressure moves toward the setpoint (default 15.00 cmH2O, accepted from 5.00 to 40.00) and tidal volume accumulates during inspiration. Expiration opens the expiratory path and drops pressure toward 5.00 cmH2O. `on_slow` counts the selected PCV mode. `fault overpressure` returns `Anomaly::Critical`. Failsafe opens the expiratory path and holds the blower at 0. Reset clears the overpressure and allows the next breath. The valve driver and the blower driver stay outside the core.
 
-**Ventilator.** `on_fast` would track the pressure and volume phase of the current breath against the 10 ms cycle. `on_slow` would supervise the selected mode. Failsafe would command a known safe valve and blower state (open the expiratory path, stop the blower command) and latch until reset. Therapy modes, the valve driver, and the blower driver stay outside the core.
+## Surgical supervisor
 
-**Surgical safety supervisor.** `on_fast` would watch a motion deadline and a position or force limit supplied by the robot. Failsafe would publish a stop command and latch. Kinematics and tool logic stay outside. The core's job is the deadline and the fact that the stop is not cleared by the next sample.
+`SurgicalProfile` starts with position and setpoint at 0.00 mm and force at 2.00 N. A new setpoint is tracked in 0.10 mm steps. `fault force` sets force to 15.00 N, above the 10.00 N limit, and returns Critical. `fault motion` freezes position. If the position is already at the setpoint, the fault arms a 10.00 mm move that does not advance. After 50 fast cycles still short of the setpoint, that returns Critical. Failsafe publishes stop and holds it. Reset clears the stop and keeps the position already reached. Kinematics and tool logic stay outside.
 
-**Portable monitor.** The same vitals profile, with `on_slow` reporting a power state and the alert pulse as the low-latency path. Battery management and the radio stay outside. The control thread's priority and the alert channel do not change.
+## Portable monitor
+
+`PortableProfile` uses the vitals fast-cycle rules. Sensor failure or heart rate outside 40..150 latches Failsafe and keeps the last in-range heart rate. `on_slow` steps the battery down from 80. Power is `battery` above 20 and `low` at 20 or below. A low battery does not latch. Battery management and the radio stay outside. The control thread's priority and the alert channel do not change.
 
 ## Faults the demo already injects
 
@@ -48,5 +50,8 @@ These are the profile bodies only. None of them is shipped.
 | `sensor` | Profile returns `SensorInvalid` | Failsafe, sample marked invalid |
 | `occlusion` | Infusion profile only | Command 0 ml/h, pressure 300 mmHg, Failsafe |
 | `arrhythmia` | Pacemaker profile only | Short run, then a pause, VVI at 60 bpm, Failsafe |
+| `overpressure` | Ventilator profile only | Expiratory path open, blower 0, Failsafe |
+| `force` | Surgical profile only | Force 15.00 N, stop published, Failsafe |
+| `motion` | Surgical profile only | Position frozen, stop after 50 cycles, Failsafe |
 
 `stall` is the one that proves the clock. `sensor` and `occlusion` prove that a profile anomaly uses the same latch.

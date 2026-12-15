@@ -16,7 +16,7 @@ pub const DCMD_GET_INSIGHT: u32 = 0x4B41_5207;
 /// Graph insight line copied beside the snapshot. Not part of `SharedSnap`.
 pub const INSIGHT_CAP: usize = 256;
 
-pub const SHARED_SNAP_BYTES: usize = 560;
+pub const SHARED_SNAP_BYTES: usize = 600;
 const LINE_CAP: usize = 384;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,9 @@ pub enum ProfileId {
     Vitals = 1,
     Infusion = 2,
     Pacemaker = 3,
+    Ventilator = 4,
+    Surgical = 5,
+    Portable = 6,
 }
 
 impl ProfileId {
@@ -33,6 +36,9 @@ impl ProfileId {
             "vitals" => Some(Self::Vitals),
             "infusion" => Some(Self::Infusion),
             "pacemaker" => Some(Self::Pacemaker),
+            "ventilator" => Some(Self::Ventilator),
+            "surgical" => Some(Self::Surgical),
+            "portable" => Some(Self::Portable),
             _ => None,
         }
     }
@@ -42,6 +48,9 @@ impl ProfileId {
             1 => Some(Self::Vitals),
             2 => Some(Self::Infusion),
             3 => Some(Self::Pacemaker),
+            4 => Some(Self::Ventilator),
+            5 => Some(Self::Surgical),
+            6 => Some(Self::Portable),
             _ => None,
         }
     }
@@ -51,6 +60,9 @@ impl ProfileId {
             Self::Vitals => "vitals",
             Self::Infusion => "infusion",
             Self::Pacemaker => "pacemaker",
+            Self::Ventilator => "ventilator",
+            Self::Surgical => "surgical",
+            Self::Portable => "portable",
         }
     }
 }
@@ -63,6 +75,9 @@ pub enum FaultKind {
     Sensor = 2,
     Occlusion = 3,
     Arrhythmia = 4,
+    Overpressure = 5,
+    Force = 6,
+    Motion = 7,
 }
 
 impl FaultKind {
@@ -73,6 +88,9 @@ impl FaultKind {
             2 => Some(Self::Sensor),
             3 => Some(Self::Occlusion),
             4 => Some(Self::Arrhythmia),
+            5 => Some(Self::Overpressure),
+            6 => Some(Self::Force),
+            7 => Some(Self::Motion),
             _ => None,
         }
     }
@@ -84,6 +102,9 @@ impl FaultKind {
             "sensor" => Some(Self::Sensor),
             "occlusion" => Some(Self::Occlusion),
             "arrhythmia" => Some(Self::Arrhythmia),
+            "overpressure" => Some(Self::Overpressure),
+            "force" => Some(Self::Force),
+            "motion" => Some(Self::Motion),
             _ => None,
         }
     }
@@ -148,6 +169,16 @@ pub struct SampleBlob {
     pub pressure_mmhg_x100: i32,
     pub volume_ml_x100: i32,
     pub occlusion: u32,
+    pub paced_bpm: i32,
+    pub paw_cmh2o_x100: i32,
+    pub tidal_ml_x100: i32,
+    pub blower_pct: i32,
+    pub expiratory_open: u32,
+    pub position_mm_x100: i32,
+    pub force_n_x100: i32,
+    pub stop: u32,
+    pub battery_pct: i32,
+    pub power_state: u32,
 }
 
 impl SampleBlob {
@@ -164,6 +195,16 @@ impl SampleBlob {
             pressure_mmhg_x100: 0,
             volume_ml_x100: 0,
             occlusion: 0,
+            paced_bpm: 0,
+            paw_cmh2o_x100: 0,
+            tidal_ml_x100: 0,
+            blower_pct: 0,
+            expiratory_open: 0,
+            position_mm_x100: 0,
+            force_n_x100: 0,
+            stop: 0,
+            battery_pct: 0,
+            power_state: 0,
         }
     }
 }
@@ -220,10 +261,10 @@ impl SharedSnap {
 
 const _: () = assert!(core::mem::size_of::<StatusBlob>() == 56);
 const _: () = assert!(core::mem::size_of::<MetricsBlob>() == 72);
-const _: () = assert!(core::mem::size_of::<SampleBlob>() == 44);
+const _: () = assert!(core::mem::size_of::<SampleBlob>() == 84);
 const _: () = assert!(core::mem::offset_of!(SharedSnap, metrics) == 56);
 const _: () = assert!(core::mem::offset_of!(SharedSnap, sample) == 128);
-const _: () = assert!(core::mem::offset_of!(SharedSnap, line_len) == 172);
+const _: () = assert!(core::mem::offset_of!(SharedSnap, line_len) == 212);
 const _: () = assert!(core::mem::size_of::<SharedSnap>() == SHARED_SNAP_BYTES);
 
 pub fn format_line(status: &StatusBlob, suffix: &str) -> String {
@@ -307,8 +348,8 @@ mod tests {
             "KARATE_INSIGHT_CAP 256",
             "KARATE_STATUS_BYTES 56",
             "KARATE_METRICS_BYTES 72",
-            "KARATE_SAMPLE_BYTES 44",
-            "KARATE_SHARED_BYTES 560",
+            "KARATE_SAMPLE_BYTES 84",
+            "KARATE_SHARED_BYTES 600",
             "KARATE_LINE_CAP 384",
             "KARATE_CMD_SETPOINT 1",
             "KARATE_CMD_FAULT 2",

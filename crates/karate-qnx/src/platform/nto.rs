@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use karate_core::{
     Command, DeviceProfile, Engine, FaultKind, InfusionProfile, MetricsBlob, PacemakerProfile,
-    ProfileId, RunState, SharedSnap, VitalsProfile, DCMD_GET_INSIGHT, DCMD_GET_METRICS,
-    DCMD_INJECT_FAULT, DCMD_RESET, DCMD_SET_SETPOINT, FAST_PERIOD_NS, INSIGHT_CAP, SLOW_PERIOD_NS,
+    PortableProfile, ProfileId, RunState, SharedSnap, SurgicalProfile, VentilatorProfile,
+    VitalsProfile, DCMD_GET_INSIGHT, DCMD_GET_METRICS, DCMD_INJECT_FAULT, DCMD_RESET,
+    DCMD_SET_SETPOINT, FAST_PERIOD_NS, INSIGHT_CAP, SLOW_PERIOD_NS,
 };
 
 use crate::insignia::{Insignia, SuggestionSlot};
@@ -145,6 +146,21 @@ pub fn serve(opts: Opts) -> ExitCode {
             let pace = spawn_insight();
             serve_engine(engine, &opts, pace)
         }
+        ProfileId::Ventilator => serve_engine(
+            Engine::new(VentilatorProfile::new(), cycles_per_sec),
+            &opts,
+            None,
+        ),
+        ProfileId::Surgical => serve_engine(
+            Engine::new(SurgicalProfile::new(), cycles_per_sec),
+            &opts,
+            None,
+        ),
+        ProfileId::Portable => serve_engine(
+            Engine::new(PortableProfile::new(), cycles_per_sec),
+            &opts,
+            None,
+        ),
     }
 }
 
@@ -463,7 +479,9 @@ fn cmd_insight() -> ExitCode {
 
 fn cmd_fault(name: Option<String>) -> ExitCode {
     let Some(name) = name else {
-        eprintln!("fault needs stall, sensor, occlusion, or arrhythmia");
+        eprintln!(
+            "fault needs stall, sensor, occlusion, arrhythmia, overpressure, force, or motion"
+        );
         return ExitCode::from(2);
     };
     let Some(kind) = FaultKind::parse(&name) else {

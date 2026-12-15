@@ -59,6 +59,18 @@ pub fn expect_fault_outcome(
             state == karate_core::RunState::Failsafe
         }
         Some(FaultKind::Arrhythmia) => misses == 0 && state == karate_core::RunState::Normal,
+        Some(FaultKind::Overpressure) if profile == ProfileId::Ventilator => {
+            state == karate_core::RunState::Failsafe
+        }
+        Some(FaultKind::Overpressure) => misses == 0 && state == karate_core::RunState::Normal,
+        Some(FaultKind::Force) if profile == ProfileId::Surgical => {
+            state == karate_core::RunState::Failsafe
+        }
+        Some(FaultKind::Force) => misses == 0 && state == karate_core::RunState::Normal,
+        Some(FaultKind::Motion) if profile == ProfileId::Surgical => {
+            state == karate_core::RunState::Failsafe
+        }
+        Some(FaultKind::Motion) => misses == 0 && state == karate_core::RunState::Normal,
         Some(FaultKind::None) => misses == 0 && state == karate_core::RunState::Normal,
     }
 }

@@ -13,7 +13,7 @@ KARATE-QNX is the timing, monitoring, and failsafe substrate those devices share
 - Latched state machine: Normal, then Warning, then Failsafe until an operator reset
 - Priority-inheriting snapshot lock, a priority-40 control thread, and a priority-50 alert thread woken by a pulse
 - Resource manager at `/dev/karate` with `read` and `devctl`
-- Three profiles on that same core: a vital-signs supervisor, an infusion supervisor, and a simulated pacemaker
+- Six profiles on that same core: vital signs, infusion, a simulated pacemaker, a ventilator, a surgical supervisor, and a portable monitor
 - For the pacemaker, a lower-priority Insignia advisor reads a Relate graph and posts a pacing suggestion. The fast cycle never runs Cypher. Failsafe ignores the suggestion and paces at 60 bpm
 
 ## Layout
@@ -31,13 +31,17 @@ cargo run -p karate-qnx --bin karated -- --profile vitals
 cargo run -p karate-qnx --bin karated -- --profile infusion --demo-fault occlusion
 cargo run -p karate-qnx --bin karated -- --profile pacemaker
 cargo run -p karate-qnx --bin karated -- --profile pacemaker --demo-fault arrhythmia
+cargo run -p karate-qnx --bin karated -- --profile ventilator --demo-fault overpressure
+cargo run -p karate-qnx --bin karated -- --profile surgical --demo-fault force
+cargo run -p karate-qnx --bin karated -- --profile surgical --demo-fault motion
+cargo run -p karate-qnx --bin karated -- --profile portable
 cargo run -p karate-qnx --bin karated -- --profile infusion --console
 cargo run -p karate-qnx --bin karated -- --profile infusion --ui
 ```
 
 The batch host run prints one status line per hundred cycles and exits. `--console` paces that same loop at 10 ms and reads operator lines until `quit`. `--ui` serves the same session at <http://127.0.0.1:4173>.
 
-On the panel, Late cycle enters Warning and clears after 10 on-time cycles. Occlusion latches Failsafe, stops the command, and raises pressure. Reset returns to Normal and keeps the volume already delivered.
+On the panel, Late cycle enters Warning and clears after 10 on-time cycles. Each profile shows its own readings. Occlusion, arrhythmia, overpressure, force, and motion are enabled only for the profile that handles them. Reset returns to Normal. Infusion keeps the volume already delivered. Surgical keeps the position already reached.
 
 ```text
 fault occlusion

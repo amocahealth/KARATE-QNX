@@ -26,7 +26,7 @@ _Static_assert(sizeof(struct karate_metrics) == KARATE_METRICS_BYTES, "metrics s
 _Static_assert(sizeof(struct karate_sample) == KARATE_SAMPLE_BYTES, "sample size");
 _Static_assert(offsetof(struct karate_shared, metrics) == 56, "metrics offset");
 _Static_assert(offsetof(struct karate_shared, sample) == 128, "sample offset");
-_Static_assert(offsetof(struct karate_shared, line_len) == 172, "line offset");
+_Static_assert(offsetof(struct karate_shared, line_len) == 212, "line offset");
 _Static_assert(sizeof(struct karate_shared) == KARATE_SHARED_BYTES, "shared size");
 
 static pthread_mutex_t g_mu;

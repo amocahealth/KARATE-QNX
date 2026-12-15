@@ -21,6 +21,7 @@ pub use model::{
     SHARED_SNAP_BYTES, SLOW_PERIOD_NS,
 };
 pub use profile::{
-    parse_pace_line, DeviceProfile, InfusionProfile, PaceLine, PacemakerProfile, VitalsProfile,
-    PACE_HARD_MAX_BPM, PACE_HARD_MIN_BPM, PACE_MAX_BPM, PACE_MIN_BPM, PACE_SAFE_BPM,
+    parse_pace_line, DeviceProfile, InfusionProfile, PaceLine, PacemakerProfile, PortableProfile,
+    SurgicalProfile, VentilatorProfile, VitalsProfile, PACE_HARD_MAX_BPM, PACE_HARD_MIN_BPM,
+    PACE_MAX_BPM, PACE_MIN_BPM, PACE_SAFE_BPM, POWER_BATTERY, POWER_LOW,
 };
